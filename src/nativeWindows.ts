@@ -283,7 +283,7 @@ function run(path: Operation, input: string, root: string, signal: AbortSignal):
       shell: false,
       windowsHide: true,
       cwd: directory,
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       env,
     },
   )
@@ -319,6 +319,9 @@ function run(path: Operation, input: string, root: string, signal: AbortSignal):
       }
       chunks.length = 0
     }
+    // Windows PowerShell expects usable standard handles. Drain diagnostics
+    // without collecting them, even when the parent has no visible console.
+    proc.stderr?.on('error', () => finish(503)).resume()
     proc.on('error', () => finish(503))
     proc.stdin.on('error', () => finish(503))
     proc.stdout.on('error', () => finish(502))

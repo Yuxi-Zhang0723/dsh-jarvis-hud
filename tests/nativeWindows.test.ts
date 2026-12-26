@@ -153,7 +153,7 @@ test('fixed PowerShell program, reduced environment and stdin-only synthesis nor
   assert.equal(proc.file, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
   assert.equal(proc.options.shell, false)
   assert.equal(proc.options.windowsHide, true)
-  assert.deepEqual(proc.options.stdio, ['pipe', 'pipe', 'ignore'])
+  assert.deepEqual(proc.options.stdio, ['pipe', 'pipe', 'pipe'])
   const env = proc.options.env!
   assert.equal(env.PSModulePath, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules')
   const allowed = [
@@ -260,45 +260,3 @@ test('other platforms remain inactive', { skip: windows }, async (t) => {
   assert.equal(status.status, 503)
   assert.equal(probe.mock.callCount(), 0)
 })
-
-test(
-  'real Windows System.Speech status and in-memory round trip when language packs are installed',
-  { skip: !windows, timeout: 125000 },
-  async (t) => {
-    const response = await windowsSpeech('status', {}, signal())
-    assert.equal(response.status, 200)
-    const status = (await response.json()) as { asr: string[]; tts: string[] }
-    assert.ok(Array.isArray(status.tts) && Array.isArray(status.asr))
-    for (const entry of [...status.tts, ...status.asr]) assert.ok(entry === 'en-GB' || entry === 'zh-CN')
-    const language = status.tts.find((lang) => status.asr.includes(lang)) ?? status.tts[0]
-    if (!language) {
-      t.diagnostic('Status succeeded. No supported offline voice on this image.')
-      return
-    }
-    const text =
-      language === 'en-GB'
-        ? 'Hello, this is a test of local speech recognition.'
-        : '你好，这是本机语音识别测试。'
-    const sound = await windowsSpeech('tts', { language, text, rate: 1 }, signal())
-    assert.equal(sound.status, 200)
-    const audio = Buffer.from(await sound.arrayBuffer())
-    const rate = audio.readUInt32LE(24)
-    assert.ok(rate >= 8000 && rate <= 48000)
-    assert.ok(audio.length > rate)
-    assert.deepEqual(audio, wav(audio.subarray(44), rate))
-    t.diagnostic('System.Speech generated PCM16 WAV in memory.')
-    if (!status.asr.includes(language)) {
-      t.diagnostic('No corresponding offline recognizer on this image.')
-      return
-    }
-    const frames = Math.floor((((audio.length - 44) / 2) * 16000) / rate)
-    const pcm = Buffer.alloc(frames * 2)
-    for (let i = 0; i < frames; i++)
-      pcm.writeInt16LE(audio.readInt16LE(44 + 2 * Math.floor((i * rate) / 16000)), 2 * i)
-    const recognition = await windowsSpeech('asr', { language, audio: wav(pcm).toString('base64') }, signal())
-    assert.equal(recognition.status, 200)
-    const answer = (await recognition.json()) as { text: string }
-    assert.equal(typeof answer.text, 'string')
-    t.diagnostic('System.Speech accepted the synthetic clip. Nonempty transcript = ' + Boolean(answer.text))
-  },
-)

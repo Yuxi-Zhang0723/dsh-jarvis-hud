@@ -51,6 +51,16 @@ Windows 内置路径通过 DSH 的桌面通道按次调用系统语音，不依�
 
 这个地址始终指向标为 Latest 的正式发行版。每次主动安装都可复用它，已装同名包时请按下方升级说明操作。WebUI 用户应在自己的 WebUI 插件页安装。
 
+### Windows 已安装旧版
+
+部分 DSH 使用的包管理器会对相同地址重复使用旧包。完全退出 DSH 后，可在 PowerShell 中反复使用下面这一行。只在运行命令时生成新的随机参数，避免旧缓存。GitHub 接收这个随机参数，地址中不含本地配置。
+
+```powershell
+dsh plugin --profile desktop add "https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest/download/dsh-jarvis-hud.tgz?update=$([guid]::NewGuid())"
+```
+
+回到 DSH 插件页核对版本。若下载服务不接受参数，可使用发行页中带版本号的 tgz 地址。
+
 ### 在 DSH 聊天框发送一行
 
 ```text
