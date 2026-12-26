@@ -12,6 +12,8 @@
 | `macos-15`，Apple Silicon | ARM64 构建依赖、Chromium 和本机路径 |
 | `macos-15-intel`，Intel | x64 构建依赖与相同的桌面交互回归 |
 
+每组会用完整 Chromium 临时加载解压后的扩展，核对 Manifest V3 工作线程、工具栏点击处理器和权限。聊天交互使用同一 ZIP 内的脚本，配合模拟网页和内存存储测试。测试不访问真实聊天站点。
+
 每组都用 Node.js 24 和 Python 3.12。工作流只请求仓库内容读取权限，检出后不保存凭据，不上传构建包或测试文件。准备工具、依赖和 Chromium 需要联网。界面测试使用本地模拟页面，语音测试使用模拟引擎和短 PCM 样本，不需要账户、模型、麦克风或 `private/` 配置。
 
 **结果以对应提交的 Actions 记录为准。** 无头 Chromium 可以验证构建、交互、绘制、降级和停用清理。Windows Server 无法覆盖所有 Windows 10/11 桌面设置。真实 Electron 窗口、物理键盘、显卡驱动、外接屏和系统语音权限还需单独验证。
@@ -25,11 +27,12 @@ npm ci --ignore-scripts --no-audit --no-fund
 node --test scripts/desktop-tools.test.mjs
 npm run check
 python -I -B tests/voice_pack_test.py -v
-node node_modules/playwright-core/cli.js install --only-shell chromium
+node node_modules/playwright-core/cli.js install chromium
 node tests/desktop.mjs
 npm run test:layout
 node tests/isolated.mjs
 npm run test:visual
+node tests/extension.mjs
 ```
 
 已装兼容 Chromium 时，可设置 `CHROMIUM_PATH` 为可执行文件的完整路径并跳过浏览器下载。macOS 需要指向 `.app/Contents/MacOS/` 里的程序。默认使用 [Playwright 对应版本的无头浏览器](https://playwright.dev/docs/browsers)。

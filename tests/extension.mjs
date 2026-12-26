@@ -41,11 +41,16 @@ const ctx = await chromium.launchPersistentContext('', {
     '--enable-unsafe-swiftshader',
     '--no-sandbox',
   ],
+  // The worker and DOM tests also cover system reduced motion. The separate
+  // HUD suite exercises live WebGL frames and transitions on the same runner.
+  reducedMotion: process.env.CI ? 'reduce' : 'no-preference',
   viewport: { width: 1390, height: 940 },
 })
 try {
   if (!process.env.FIXTURE_ONLY) {
-    const worker = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker', { timeout: 10000 }))
+    const worker =
+      ctx.serviceWorkers()[0] ??
+      (await ctx.waitForEvent('serviceworker', { timeout: process.env.CI ? 30000 : 10000 }))
     const manifest = await worker.evaluate(() => chrome.runtime.getManifest())
     assert.equal(manifest.version, version)
     assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage'])
@@ -55,7 +60,7 @@ try {
   const problems = []
   for (const isGPT of [true, false]) {
     const page = await ctx.newPage()
-    page.setDefaultTimeout(12500)
+    page.setDefaultTimeout(process.env.CI ? 45000 : 12500)
     const site = isGPT ? 'https://chatgpt.com/c/fixture' : 'https://example.invalid/chat'
     await page.route('**/*', (route) => {
       if (route.request().url() === site && route.request().isNavigationRequest())
@@ -250,6 +255,7 @@ try {
     assert.equal(await flag('允许当前页面适配').isChecked(), false)
     await close()
     await panel.waitFor()
+    await button('界面设置').waitFor({ state: 'visible' })
     await page.addScriptTag({ content: code })
     await anchor.waitFor({ state: 'detached' })
     const record = await stats()

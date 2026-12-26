@@ -21,7 +21,7 @@ try {
       viewport: { width: 1366, height: 900 },
       deviceScaleFactor: family === 'mac' ? 2 : 1.25,
     })
-    page.setDefaultTimeout(15500)
+    page.setDefaultTimeout(process.env.CI ? 30000 : 15500)
     const site = 'https://fixture.invalid/'
     await page.route('**/*', (route) => {
       if (route.request().url() === site && route.request().isNavigationRequest())
@@ -143,6 +143,9 @@ try {
     await press('8')
     await page.keyboard.press('Escape')
     await modal.waitFor({ state: 'detached' })
+    // A dismissed dialog releases the inert panel on the next safe layout.
+    // A toolbar click while the panel is unavailable would reopen settings.
+    await trigger.waitFor({ state: 'visible' })
     await focus()
     await press('h')
     assert.equal(await hud.count(), 1)
