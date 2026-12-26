@@ -1,3 +1,5 @@
+import { polyline } from './optics'
+import { ramp, type Sequence } from './sequence'
 import type { Motion } from './animation'
 import type { View } from './plate'
 import type { Settings } from '../settings'
@@ -27,6 +29,24 @@ export function etching(ctx: Surface, view: View) {
   for (let i = 0; i < 12; i++) {
     ctx.rotate(tau / 12)
     const edge = i % 3 === 1 ? amber : ice
+    if (!floating) {
+      // A single cached cutaway per pole mirrors the stepped web of the 3D part.
+      arc(ctx, 129, '#0a3657', 27, -0.17, 0.34)
+      arc(ctx, 131, '#051829', 38, 0.18, 0.164)
+      arc(ctx, 144, '#3f728d', 3, 0.18, 0.164)
+      arc(ctx, 120, edge + 'db', 3, 0.225, 0.076)
+      for (let j = 0; j < 3; j++) arc(ctx, 129 + j * 3, edge + '8b', 1, 0.238, 0.048)
+      for (const a of [0.19, 0.335])
+        polyline(
+          ctx,
+          [
+            [111 * Math.cos(a), 111 * Math.sin(a)],
+            [144 * Math.cos(a), 144 * Math.sin(a)],
+          ],
+          blue + '8e',
+          0.95,
+        )
+    }
     arc(ctx, 143, ice + 'b9', 1.6, -0.17, 0.34)
     arc(ctx, 115, blue, 1.6, -0.17, 0.34)
     arc(ctx, 106, edge + 'de', 3.2, 0.2, 0.12)
@@ -101,83 +121,142 @@ export function dial(ctx: Surface, view: View, s: Settings, clock: Motion) {
   ctx.restore()
 }
 
-/** Compact, wholly synthetic instrument on the DSH landing page only. */
+/** The reserved landing area may sit between two native sidebars.
+ * Never infer a free lane from window width alone. */
+function clearance(view: View) {
+  return Math.min(view.cx, view.w - view.cx, (view.stageWidth ?? view.w) * 0.5) - view.side * 0.56
+}
 export function showMeter(view: View, settings: Settings) {
   return (
     !view.floating &&
     settings.simulatedMeters &&
     settings.reactor &&
     view.cy < view.h * 0.45 &&
-    view.w - view.cx > view.side * 0.56 + 254 &&
-    view.cy > 108
+    clearance(view) > 218 &&
+    view.cy > 120
   )
 }
+function location(view: View) {
+  return {
+    x: Math.round(view.cx - view.side * 0.56 - Math.min(clearance(view) - 30, 304)),
+    height: Math.round(Math.min(98, view.side * 0.226)),
+  }
+}
+/** Fade the rear circuit layer behind small numbers. Baked once, with no
+ * text inspection or sampling of any host pixels. */
+export function meterShade(ctx: Surface, view: View) {
+  const { x, height } = location(view)
+  for (const sign of [-1, 1]) {
+    ctx.save()
+    ctx.translate(x - view.cx + 70, sign * height + 10)
+    ctx.scale(1, 0.48)
+    const shade = ctx.createRadialGradient(0, 0, 28, 0, 0, 140)
+    shade.addColorStop(0, '#030a15ec')
+    shade.addColorStop(0.55, '#030a15c4')
+    shade.addColorStop(1, '#030a1500')
+    ctx.fillStyle = shade
+    ctx.fillRect(-140, -140, 280, 280)
+    ctx.restore()
+  }
+}
 
-export function meter(ctx: Surface, view: View, clock: Motion) {
-  const { time, boost, quality } = clock
-  const level = 0.917 + 0.022 * Math.sin(time * 0.48) + 0.012 * boost
-  const x = Math.round(2 * view.cx - view.w + 105)
+const digits = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace'
+
+function signal(ctx: Surface, time: number, boost: number, quality: number) {
+  const n = quality > 0.64 ? 58 : 30
+  ctx.fillStyle = '#215071'
+  for (let i = 0; i < 19; i++) ctx.fillRect(8 * i, 12, 1.2, 1.2)
+  ctx.beginPath()
+  for (let j = 0; j <= n; j++) {
+    const t = j / n
+    const peak = Math.sin(Math.PI * t) ** 2
+    const value = (Math.sin(8 * Math.PI * t - time * 2) + 0.33 * Math.sin(21 * Math.PI * t + time)) * peak
+    ctx.lineTo(144 * t, 12 - value * (8 + 2 * boost))
+  }
+  ctx.strokeStyle = '#76dcff'
+  ctx.lineWidth = 1.02
+  ctx.stroke()
+}
+
+function pin(ctx: Surface, x: number, y: number, hue: string) {
   ctx.save()
-  ctx.translate(x, Math.round(view.cy))
-  // Cut corners and a fine double rule behind a 230-degree analogue scale.
-  const plate = ctx.createLinearGradient(-80, -82, 80, 86)
-  plate.addColorStop(0, '#081e30ec')
-  plate.addColorStop(1, '#031124da')
+  ctx.translate(x, y)
+  arc(ctx, 4.5, hue + 'ac', 0.9)
+  ctx.fillStyle = hue
   ctx.beginPath()
-  ctx.moveTo(-73, -70)
-  ctx.lineTo(-61, -82)
-  ctx.lineTo(73, -82)
-  ctx.lineTo(73, 70)
-  ctx.lineTo(61, 82)
-  ctx.lineTo(-73, 82)
-  ctx.closePath()
-  ctx.fillStyle = plate
+  ctx.arc(0, 0, 1.8, 0, tau)
   ctx.fill()
-  ctx.strokeStyle = '#3980aa75'
-  ctx.lineWidth = 0.75
-  ctx.stroke()
-  ctx.fillStyle = '#82cfe8'
-  ctx.font = '10px ui-monospace, monospace'
-  ctx.fillText('ARC / SIMULATED', -59, -62)
-  ctx.fillStyle = '#62cded'
-  ctx.fillRect(46, -68, 11, 1.4)
-  ctx.fillStyle = '#2b5877'
-  ctx.fillRect(-59, -53, 118, 0.65)
-  ctx.translate(0, 9)
-  const start = Math.PI * 0.86
-  const width = Math.PI * 1.28
-  arc(ctx, 46, '#19415d', 2.4, start, width)
-  arc(ctx, 46, '#67d5f4', 2.4, start, width * level)
-  arc(ctx, 41, '#255b75', 0.65, start, width)
-  const ticks = quality > 0.65 ? 40 : 20
-  for (let i = 0; i <= ticks; i++) {
-    const a = start + (width * i) / ticks
-    ctx.fillStyle = i / ticks > 0.85 ? '#f29c56' : '#64adc8'
-    ctx.fillRect(Math.cos(a) * 52, Math.sin(a) * 52, i % 5 === 0 ? 1.8 : 1, 1.2)
+  ctx.restore()
+}
+
+/** Two synthetic sensors are coupled to points on the guide ring. The
+ * labels remain aligned while the bearings and their fine leaders track. */
+export function meter(ctx: Surface, view: View, clock: Motion, sequence: Sequence) {
+  const { time, boost, quality } = clock
+  const { cx, cy, side } = view
+  const { bearing, lock, boot } = sequence
+  const { x, height } = location(view)
+  const level = 0.911 + 0.026 * Math.sin(time * 0.48) + 0.012 * boost
+  const hue = '#9ce6ff'
+  const warm = '#ffb566'
+  ctx.save()
+  ctx.globalAlpha = ramp(boot, 0.21, 0.79)
+  ctx.translate(x, Math.round(cy))
+  const target = side * 0.513
+  const tone = sequence.lock > 0.5 ? warm : hue
+  for (const sign of [-1, 1]) {
+    const a = (0.345 + 0.045 * Math.sin(0.52 * bearing + sign)) * (1 - 0.12 * lock)
+    const dx = cx - x - target * Math.cos(a),
+      dy = sign * target * Math.sin(a)
+    const base = sign * height
+    const kink = dx - Math.min(38, (dx - 156) * 0.53)
+    polyline(
+      ctx,
+      [
+        [0, base],
+        [kink - Math.abs(base - dy), base],
+        [kink, dy],
+        [dx - 5, dy],
+      ],
+      '#79d8fa80',
+      0.8,
+    )
+    ctx.fillStyle = sign < 0 ? warm : hue
+    ctx.fillRect(0, base - 1.1, 18, 2.2)
+    ctx.fillRect(20, base - 1.1, 4, 2.2)
+    if (quality > 0.52) {
+      const position = (time * 0.34 + (sign < 0 ? 0.35 : 0)) % 1
+      ctx.fillStyle = hue
+      ctx.fillRect(kink + (dx - 6 - kink) * position, dy - 1, 2, 2)
+    }
+    pin(ctx, dx, dy, sign < 0 ? tone : warm)
   }
-  const needle = start + width * level
-  ctx.fillStyle = '#ffe3c0'
-  ctx.beginPath()
-  ctx.arc(46 * Math.cos(needle), 46 * Math.sin(needle), 2.6, 0, tau)
-  ctx.fill()
-  ctx.textAlign = 'center'
-  ctx.font = '18px ui-monospace, monospace'
-  ctx.fillStyle = '#d9f4ff'
-  ctx.fillText((100 * level).toFixed(1) + '%', 0, 2)
-  ctx.font = '9px ui-monospace, monospace'
-  ctx.fillStyle = '#80c4dc'
-  ctx.fillText('COIL  ' + String(1 + (Math.floor(time * 2) % 12)).padStart(2, '0'), 0, 17)
-  ctx.beginPath()
-  ctx.moveTo(-57, 45)
-  for (let j = 0; j <= 56; j++) {
-    const value = Math.sin(j * 0.52 - time * 2.2) * Math.sin(j * 0.085 + time * 0.67)
-    ctx.lineTo(2 * j - 56, 45 - value * (8 + boost))
+  ctx.translate(0, -height)
+  ctx.textAlign = 'left'
+  ctx.fillStyle = '#9ddff8'
+  ctx.font = '10px ' + digits
+  ctx.fillText('01   FIELD  /  SIM', 0, -11)
+  ctx.font = '23px ' + digits
+  ctx.fillStyle = '#daefff'
+  ctx.fillText((level * 100).toFixed(1), 0, 30)
+  ctx.font = '11px ' + digits
+  ctx.fillStyle = hue
+  ctx.fillText('%', 63, 29)
+  const count = 21
+  for (let j = 0; j < count; j++) {
+    ctx.fillStyle = j / count > level ? '#2a4c60' : j > 16 ? warm : '#8cddf8'
+    ctx.fillRect(83 + j * 3, 18, 1.48, 10)
   }
-  ctx.strokeStyle = '#4cbce6'
-  ctx.lineWidth = 1.05
-  ctx.stroke()
-  ctx.font = '9px ui-monospace, monospace'
-  ctx.fillStyle = '#83bed4'
-  ctx.fillText('OUTPUT   ' + (3.2 + 0.1 * Math.cos(time)).toFixed(2) + ' MW', 0, 65)
+  ctx.translate(0, height * 2)
+  ctx.fillStyle = '#9ddff8'
+  ctx.font = '10px ' + digits
+  ctx.fillText('02   FLUX   /  SIM', 0, -11)
+  ctx.translate(0, 6)
+  signal(ctx, time, boost, quality)
+  ctx.fillStyle = '#83b8d1'
+  ctx.fillText('COIL  ' + String(1 + (Math.floor(time * 1.3) % 12)).padStart(2, '0'), 0, 39)
+  ctx.fillStyle = '#b6e8ff'
+  ctx.textAlign = 'right'
+  ctx.fillText((3.18 + 0.086 * Math.cos(time * 0.7) + 0.025 * boost).toFixed(2) + ' MW', 144, 39)
   ctx.restore()
 }

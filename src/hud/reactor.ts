@@ -1,5 +1,7 @@
 import type { Settings } from '../settings'
 import type { Motion } from './animation'
+import { housing, lens } from './surfaces'
+import { ramp, type Sequence } from './sequence'
 import {
   AdditiveBlending,
   BufferGeometry,
@@ -93,7 +95,15 @@ function stator() {
     paths.band(51, 16, 1.3, ice, 0.6, axis - halfWidth, halfWidth * 2)
     paths.band(64, 16, 0.9, aqua, 0.38, axis - halfWidth, halfWidth * 2)
     const a = axis + turn / 24
-    paths.band(56, 1, 2, i % 3 === 1 ? amber : blue, 0.52, a - 0.052, 0.104)
+    const marker = i % 3 === 1 ? amber : aqua
+    paths.band(56, 14, 1.75, marker, 0.58, a - 0.043, 0.086)
+    for (const side of [-1, 1]) {
+      const edge = a + side * 0.06
+      paths.line(polar(51, edge, 16), polar(55, edge, 14), ice, 0.58)
+      paths.line(polar(55, edge, 14), polar(67, edge, 14), aqua, 0.32)
+      paths.line(polar(67, edge, 14), polar(70, edge, 16), ice, 0.68)
+    }
+    for (let j = 0; j < 3; j++) paths.arc(62 + j * 1.75, 14, marker, 0.45, a - 0.03, 0.06)
     for (const offset of [-0.066, 0.066]) {
       paths.line(polar(45, a + offset, 6), polar(76, a + offset, 1), aqua, 0.28)
     }
@@ -144,13 +154,13 @@ function rotor() {
 function plasma() {
   const core = new WireLayer()
   const sphere = (lat: number, lon: number) => polar(17 * Math.cos(lat), lon, 17 * Math.sin(lat))
-  for (let j = -6; j <= 6; j++) {
-    const lat = (j * Math.PI) / 14
-    core.arc(17 * Math.cos(lat), 17 * Math.sin(lat), aqua, 0.5)
-    for (let i = 0; i < 24; i++) {
-      const a = (turn * (i + j * 0.5)) / 24
+  for (let j = -5; j <= 5; j++) {
+    const lat = (j * Math.PI) / 12
+    if (j % 2 === 0) core.arc(17 * Math.cos(lat), 17 * Math.sin(lat), aqua, 0.37)
+    for (let i = 0; i < 16; i++) {
+      const a = (turn * (i + j * 0.5)) / 16
       for (const s of [-1, 1]) {
-        core.line(sphere(lat, a), sphere(lat + Math.PI / 14, a + (s * turn) / 48), ice, 0.36)
+        core.line(sphere(lat, a), sphere(lat + Math.PI / 12, a + (s * turn) / 32), ice, 0.39)
       }
     }
   }
@@ -186,7 +196,7 @@ function fieldLines() {
 
 export interface Reactor {
   resize(side: number, scale: number): void
-  draw(clock: Motion, settings: Settings, light: boolean): void
+  draw(clock: Motion, settings: Settings, light: boolean, sequence: Sequence): void
   dispose(): void
 }
 
@@ -221,12 +231,15 @@ function assemble(renderer: WebGLRenderer): Reactor {
   })
   const body = new Group()
   const fixed = stator().mesh(material)
+  const shell = housing()
+  fixed.add(shell)
+  const lightWell = lens()
   const outer = outerRace().mesh(material)
   const inner = rotor().mesh(material)
   const crystal = plasma().mesh(material)
   const fluxMaterial = material.clone()
   const flux = fieldLines().mesh(fluxMaterial)
-  const layers = [fixed, outer, inner, crystal, flux]
+  const layers = [fixed, outer, inner, crystal, flux, lightWell]
   body.add(...layers)
   scene.add(body)
   return {
@@ -234,12 +247,20 @@ function assemble(renderer: WebGLRenderer): Reactor {
       const pixels = Math.min(1280, Math.max(1, Math.round(side * scale)))
       renderer.setSize(pixels, pixels, false)
     },
-    draw(clock, settings, light) {
+    draw(clock, settings, light, sequence) {
       const time = clock.spin
+      const calibrate = 1 - ramp(sequence.boot, 0.09, 0.82)
+      const active = ramp(sequence.boot, 0.05, 0.95)
+      const lock = sequence.lock
       const depth = settings.depth
       const intensity = settings.glow ? settings.intensity : 0
       const ripple = clock.disturbance(settings.ripple)
       const energy = clock.energy(settings.ripple)
+      shell.visible = !light
+      lightWell.visible = !light && intensity > 0
+      lightWell.position.z = 9 * depth + 3.2 * ripple
+      lightWell.scale.setScalar((1 + 0.032 * ripple + 0.16 * lock) * (0.46 + 0.54 * active))
+      lightWell.material.opacity = Math.min(1, intensity * (1.09 + 0.1 * energy + 0.25 * lock))
       flux.visible = intensity > 0 && clock.quality > 0.53
       if (flux.visible) {
         flux.rotation.set(-0.15 + energy * 0.054, 0.16 + ripple * 0.054, -0.34 * time)
@@ -250,27 +271,31 @@ function assemble(renderer: WebGLRenderer): Reactor {
       }
       // Physical offsets separate the rear race and the front crystal in
       // perspective, without extra render passes or any screen-space blur.
-      outer.position.z = -7 * depth + energy
-      fixed.position.z = 0.75 * energy
+      outer.position.z = -10 * depth + energy - 25 * calibrate
+      fixed.position.z = 0.75 * energy - 12 * calibrate
       fixed.scale.setScalar(1 + 0.002 * ripple)
-      inner.position.z = 4 * depth - 1.8 * ripple
+      inner.position.z = 5 * depth - 1.8 * ripple + 12 * calibrate + lock * 2.2
       crystal.position.z = 10 * depth + 3.2 * ripple
       crystal.scale.set(1 + 0.022 * ripple, 1 + 0.024 * ripple, 1 + 0.036 * energy)
       inner.scale.setScalar(1 - 0.004 * ripple)
-      outer.rotation.y = 0.025 * depth * Math.cos(time * 0.6)
+      outer.rotation.y = 0.07 * depth * Math.cos(time * 0.6)
       inner.rotation.x = 0.018 * ripple
       material.color.setHex(light ? 0x005972 : 0xffffff)
-      body.rotation.x = 0.21 + 0.09 * Math.sin(time * 0.32)
-      body.rotation.y = -0.17 + 0.11 * Math.sin(time * 0.25)
-      fixed.rotation.z = time * 0.028
-      outer.rotation.z = -time * 0.084
-      inner.rotation.z = time * 0.17
+      body.rotation.x = 0.17 + 0.065 * depth + 0.09 * Math.sin(time * 0.32) + 0.27 * calibrate
+      body.rotation.y = -0.15 - 0.05 * depth + 0.11 * Math.sin(time * 0.25)
+      fixed.rotation.z = time * 0.028 - 0.18 * calibrate
+      outer.rotation.z = -time * 0.084 + 0.95 * calibrate
+      inner.rotation.z = time * 0.17 - 1.4 * calibrate + 0.04 * lock
       crystal.rotation.set(0.7 + 0.02 * ripple, time * 0.29, 0.16 - 0.035 * energy)
-      material.opacity = Math.min(1, 0.46 + (0.38 + 0.028 * ripple) * intensity)
+      material.opacity =
+        Math.min(1, 0.5 + (0.4 + 0.028 * ripple + 0.08 * lock) * intensity) * (0.2 + 0.8 * active)
       renderer.render(scene, camera)
     },
     dispose() {
       for (const layer of layers) layer.geometry.dispose()
+      shell.geometry.dispose()
+      shell.material.dispose()
+      lightWell.material.dispose()
       material.dispose()
       fluxMaterial.dispose()
       renderer.dispose()

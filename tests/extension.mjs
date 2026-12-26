@@ -1,7 +1,7 @@
 // Launch an unpacked MV3 worker in a disposable profile, then exercise the ZIP's exact script on fixtures.
 // No account, real conversation, external model, speech service, microphone or live website is needed.
 import assert from 'node:assert/strict'
-import { readFile, mkdtemp, rm } from 'node:fs/promises'
+import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { unzipSync } from 'fflate'
@@ -13,8 +13,21 @@ const files = unzipSync(await readFile('dist/jarvis-hud-browser-' + version + '.
 const code = new TextDecoder().decode(files['overlay.js'])
 assert.doesNotMatch(
   code,
-  /\b(?:fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|RTCPeerConnection|WebTransport|eval|FileReader|MediaRecorder|enumerateDevices)\s*\(|__ModuleLoader__|jarvisLocalVoice|dsh-experimental|\.clipboard\b|\.geolocation\b/,
+  /\b(?:XMLHttpRequest|sendBeacon|WebSocket|EventSource|RTCPeerConnection|WebTransport|eval|FileReader|enumerateDevices)\s*\(|__ModuleLoader__|jarvisLocalVoice|dsh-experimental|\.clipboard\b|\.geolocation\b/,
 )
+// The only request site in the release bundle must reference the exact
+// fixed loopback constant. Nothing should reach it in either fixture below.
+const origin = code.match(/([\w$]+)="http:\/\/127\.0\.0\.1:17861"/)
+assert.ok(origin)
+assert.equal((code.match(/\bfetch\s*\(/g) ?? []).length, 1)
+assert.ok(code.includes('fetch(' + origin[1] + '+"/v1/"+'))
+assert.match(
+  code,
+  /method:"POST",mode:"cors",redirect:"error",cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer"/,
+)
+for (const api of ['MediaRecorder', 'getUserMedia', 'getDisplayMedia']) {
+  assert.equal(code.split(api + '(').length, 2, api + ' should have one consent-gated entry point')
+}
 const sites = (
   await build({
     entryPoints: ['src/web/sites.ts'],
@@ -25,28 +38,28 @@ const sites = (
   })
 ).outputFiles[0].text
 const folder = await mkdtemp(join(tmpdir(), 'jarvis-extension-'))
-const { writeFile } = await import('node:fs/promises')
-for (const [name, bytes] of Object.entries(files)) {
-  assert.match(name, /^[a-zA-Z_.]+$/)
-  await writeFile(join(folder, name), bytes)
-}
-const ctx = await chromium.launchPersistentContext('', {
-  executablePath: process.env.CHROMIUM_PATH,
-  headless: true,
-  channel: 'chromium',
-  args: [
-    '--disable-extensions-except=' + folder,
-    '--load-extension=' + folder,
-    '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader',
-    '--no-sandbox',
-  ],
-  // The worker and DOM tests also cover system reduced motion. The separate
-  // HUD suite exercises live WebGL frames and transitions on the same runner.
-  reducedMotion: process.env.CI ? 'reduce' : 'no-preference',
-  viewport: { width: 1390, height: 940 },
-})
+let ctx
 try {
+  for (const [name, bytes] of Object.entries(files)) {
+    assert.match(name, /^[a-zA-Z_.]+$/)
+    await writeFile(join(folder, name), bytes)
+  }
+  ctx = await chromium.launchPersistentContext('', {
+    executablePath: process.env.CHROMIUM_PATH,
+    headless: true,
+    channel: 'chromium',
+    args: [
+      '--disable-extensions-except=' + folder,
+      '--load-extension=' + folder,
+      '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader',
+      '--no-sandbox',
+    ],
+    // The worker and DOM tests also cover system reduced motion. The separate
+    // HUD suite exercises live WebGL frames and transitions on the same runner.
+    reducedMotion: process.env.CI || process.env.FIXTURE_ONLY ? 'reduce' : 'no-preference',
+    viewport: { width: 1390, height: 940 },
+  })
   if (!process.env.FIXTURE_ONLY) {
     // Chromium can announce other workers first or expose the target before
     // it has installed the extension APIs. Wait for this ZIP's toolbar handler.
@@ -105,7 +118,17 @@ try {
       Element.prototype.attachShadow = function (init) {
         return attach.call(this, { ...init, mode: 'open' })
       }
-      const log = (window.results = { grants: 0, spoken: [], captured: 0, store: {}, stops: 0 })
+      const log = (window.results = { grants: 0, spoken: [], captured: 0, store: {}, stops: 0, requests: 0 })
+      window.fetch = async () => {
+        log.requests++
+        throw Error('Unexpected request')
+      }
+      window.MediaRecorder = class {
+        constructor() {
+          log.captured++
+          throw Error('Unexpected recording')
+        }
+      }
       const db = log.store
       window.chrome ??= {}
       window.chrome.storage = {
@@ -117,6 +140,10 @@ try {
       }
       Object.defineProperty(navigator, 'mediaDevices', {
         value: {
+          getDisplayMedia: async () => {
+            log.captured++
+            throw Error('Unexpected screen request')
+          },
           getUserMedia: async () => {
             log.grants++
             throw Error()
@@ -281,6 +308,8 @@ try {
     await anchor.waitFor({ state: 'detached' })
     const record = await stats()
     assert.equal(record.grants, 0)
+    assert.equal(record.captured, 0)
+    assert.equal(record.requests, 0)
     assert.equal(record.spoken.length, 3)
     assert.doesNotMatch(
       JSON.stringify(record.store),
@@ -328,6 +357,6 @@ try {
     await page.close()
   }
 } finally {
-  await ctx.close()
+  await ctx?.close()
   await rm(folder, { recursive: true, force: true })
 }

@@ -135,7 +135,10 @@ export function confidentWake(confidence: number | undefined, sensitivity: numbe
 
 /** A wake word must start the final utterance, not appear in an unrelated sentence. */
 export function afterWakeWord(text: string): string | undefined {
-  const match = /^(?:jarvis(?![a-z0-9_])|贾维斯|賈維斯)[，,：:。.!！?？\s-]*/i.exec(text.trim())
+  const match =
+    /^(?:(?:hey[，,。.!！\s-]+|嘿[，,。.!！\s-]*))?(?:jarvis(?![a-z0-9_'’])|贾维斯|賈維斯)[，,：:。.!！?？\s-]*/i.exec(
+      text.trim(),
+    )
   return match ? text.trim().slice(match[0].length).trim() : undefined
 }
 
@@ -204,7 +207,15 @@ export function localCommand(text: string, greetings: boolean): LocalCommand | u
   )
 }
 
-export type VoiceAction = 'scrollUp' | 'scrollDown' | 'top' | 'bottom' | 'sendDraft' | 'clear'
+export type VoiceAction =
+  | 'scrollUp'
+  | 'scrollDown'
+  | 'top'
+  | 'bottom'
+  | 'sendDraft'
+  | 'clear'
+  | 'model'
+  | 'screenshot'
 
 /** Exact spoken UI intents only. The host owns confirmation and execution. */
 export function voiceCommand(text: string): VoiceAction | undefined {
@@ -212,6 +223,14 @@ export function voiceCommand(text: string): VoiceAction | undefined {
     .toLowerCase()
     .replace(/[\s，,。.!！?？-]/g, '')
     .replace(/^(请|please)/, '')
+  if (
+    /^(?:(?:切换|选择|更换|打开)(?:当前)?模型(?:菜单|列表)?|(?:switch|choose|change|select|open)(?:the)?model(?:menu|list)?)$/.test(
+      command,
+    )
+  )
+    return 'model'
+  if (/^(?:截图|截屏|屏幕截图|保存截图|(?:take|save)?(?:a)?screenshot|capturescreen)$/.test(command))
+    return 'screenshot'
   if (/^(?:向|往)?上(?:滚动?|翻页?)$|^scrollup$/.test(command)) return 'scrollUp'
   if (/^(?:向|往)?下(?:滚动?|翻页?)$|^scrolldown$/.test(command)) return 'scrollDown'
   if (/^(?:滚动到|滚到|回到|跳到|返回)(?:顶部|最上面|开头)$|^(?:scrollto|goto)(?:the)?top$/.test(command))

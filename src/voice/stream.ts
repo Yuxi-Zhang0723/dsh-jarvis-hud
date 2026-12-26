@@ -42,7 +42,15 @@ function boundary(tail: string, sealed: boolean): number {
         /[, :]/.test(char) && /\d/.test(tail[offset - 2] ?? '') && (!tail[offset] || /\d/.test(tail[offset]))
       if (!numeric) {
         word = offset
-        if (/[，,、:：]/u.test(char) && count >= (han ? 18 : 45)) return offset
+        if (/[，,、:：]/u.test(char)) {
+          // A punctuation-separated language change should switch voices even
+          // in a short sentence. Keep acronyms embedded in a Chinese clause.
+          const ahead = tail.slice(offset, offset + 24).trimStart()
+          const languageChange = han
+            ? /^[A-Za-z]?[a-z]{2,}/.test(ahead)
+            : /^\p{Script=Han}/u.test(ahead) && /[a-z]{2}/i.test(tail.slice(0, offset))
+          if (languageChange || count >= (han ? 18 : 45)) return offset
+        }
       }
     }
   }

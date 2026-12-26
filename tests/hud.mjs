@@ -15,6 +15,9 @@ const host = await build({
       import {defaults} from './src/settings'
       import {sweep} from './src/hud/optics'
       import {Motion} from './src/hud/animation'
+      import {Sequence} from './src/hud/sequence'
+      import {instruments} from './src/hud/calibration'
+      import {track,packets} from './src/hud/signals'
       const shadow = document.querySelector('main').attachShadow({mode:'closed'})
       const app = createRoot(shadow)
       window.draws = 0
@@ -88,6 +91,41 @@ const host = await build({
         return [{scanEcho:1},{interference:1},{focusGlow:1}].map(change=>
           draw(change).some((v,i)=>v!==base[i]))
       }
+      window.dialChanges=()=>{
+        const test=document.createElement('canvas')
+        test.width=520
+        test.height=420
+        const ctx=test.getContext('2d')
+        const clock=new Motion()
+        const sequence=new Sequence()
+        const synthetic={w:520,h:420,cx:260,cy:190,side:330,floating:false,light:false}
+        const marks=(change={},view={})=>{
+          ctx.clearRect(0,0,520,420)
+          ctx.save()
+          ctx.translate(260,190)
+          instruments(ctx,{...synthetic,...view},{...defaults,...change},clock,sequence)
+          ctx.restore()
+          return ctx.getImageData(0,0,520,420).data
+        }
+        const empty=marks({targeting:false}).every(v=>v===0)
+        const base=marks()
+        const differs=()=>marks().some((v,i)=>v!==base[i])
+        const rim=marks({},{floating:true})
+        const safe=rim.some(v=>v>0) && rim.every((v,i)=>v===0 || Math.abs((i>>2)%520-260)>215)
+        sequence.start()
+        sequence.step(.35,defaults)
+        const intro=differs()
+        sequence.finish()
+        sequence.target()
+        sequence.step(.25,defaults)
+        const locked=differs()
+        const path=track([[10,110],[90,110],[90,190],[180,190]],0)
+        clock.flow=1.35
+        ctx.clearRect(0,0,520,420)
+        packets(ctx,[path],synthetic,defaults,clock)
+        const ink=(x,y)=>ctx.getImageData(x,y,3,3).data.some((v,i)=>i%4===3&&v>0)
+        return {empty,safe,intro,locked,elbow:ink(85,109)&&ink(89,112)}
+      }
       window.paint({})
     `,
   },
@@ -113,6 +151,13 @@ try {
   const probe = () => page.evaluate(() => window.probe())
   await page.waitForFunction(() => window.draws > 0)
   assert.deepEqual(await page.evaluate(() => window.beamChanges()), [true, true, true])
+  assert.deepEqual(await page.evaluate(() => window.dialChanges()), {
+    empty: true,
+    safe: true,
+    intro: true,
+    locked: true,
+    elbow: true,
+  })
   assert.deepEqual(await probe(), { count: 3, centre: 255, pixels: true, opacity: 1, passive: true })
   for (const scale of [1.25, 1.5]) {
     await page.evaluate((scale) => window.zoom(scale), scale)
@@ -208,7 +253,7 @@ try {
   assert.equal(await page.evaluate(() => window.draws), stopped)
   assert.deepEqual(errors, [])
   console.log(
-    'PASS HUD: opaque DSH, transparent dark/light shadow DOM, click-through, zoomed anchor, stream, suspend, forced colors, GL loss/absence, retry, fatal 2D, dispose',
+    'PASS HUD: opaque DSH, transparent dark/light shadow DOM, click-through, zoomed anchor, calibration, reticle, signal trails, stream, suspend, forced colors, GL loss/absence, retry, fatal 2D, dispose',
   )
 } finally {
   await browser.close()

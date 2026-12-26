@@ -48,3 +48,6 @@ preferences.json
 *.jvpack.*
 __pycache__/
 *.pyc
+
+!config/local-voice.example.json
+!config/local-voice.windows.json

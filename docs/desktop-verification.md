@@ -27,12 +27,16 @@ npm ci --ignore-scripts --no-audit --no-fund
 node --test scripts/desktop-tools.test.mjs
 npm run check
 python -I -B tests/voice_pack_test.py -v
+python -I -B tests/local_voice_test.py -v
+python -I -B tests/windows_voice_test.py -v
 node node_modules/playwright-core/cli.js install chromium
 node tests/desktop.mjs
 npm run test:layout
 node tests/isolated.mjs
 npm run test:visual
 node tests/extension.mjs
+node tests/userscript.mjs
+node tests/speech.mjs
 ```
 
 已装兼容 Chromium 时，可设置 `CHROMIUM_PATH` 为可执行文件的完整路径并跳过浏览器下载。macOS 需要指向 `.app/Contents/MacOS/` 里的程序。默认使用 [Playwright 对应版本的无头浏览器](https://playwright.dev/docs/browsers)。

@@ -72,6 +72,20 @@ export function fill(site: Site, text: string) {
 }
 export function perform(site: Site, kind: VoiceAction, arm: () => void) {
   if (document.hidden || !document.hasFocus() || modalVisible()) return false
+  if (kind === 'screenshot') return false
+  if (kind === 'model') {
+    const picker = control(
+      'button[data-testid="model-switcher-dropdown-button"],button[data-action="select-model"][aria-haspopup="menu"]',
+    )
+    if (
+      !picker ||
+      picker.closest(site.assistant + ',' + site.user) ||
+      picker.getAttribute('aria-expanded') === 'true'
+    )
+      return false
+    picker.click()
+    return true
+  }
   if (kind === 'clear' || kind === 'sendDraft') {
     const input = editor(site)
     if (!input || document.querySelector(site.stop)) return false

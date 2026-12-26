@@ -1,5 +1,9 @@
 /** Memory only. This is the complete event vocabulary. Even errors carry no payload. */
 export const events = {
+  paired: ['P01', '本机服务已配对'],
+  mic: ['A02', '听写通道已开启'],
+  meter: ['A03', '电平检查已开始'],
+  lock: ['S02', '模拟目标已锁定'],
   wake: ['A01', '唤醒已确认'],
   command: ['C01', '指令已接收'],
   speak: ['V01', '开始播报'],

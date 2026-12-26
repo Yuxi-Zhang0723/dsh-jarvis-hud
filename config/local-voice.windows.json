@@ -1,0 +1,5 @@
+{
+  "origins": ["dsh-app://app"],
+  "asr": { "engine": "windows" },
+  "tts": { "engine": "windows" }
+}

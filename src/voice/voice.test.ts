@@ -1620,3 +1620,546 @@ test('a changed service under the same URI needs a new selection between preview
   assert.equal(lines[1].voice?.localService, false)
   assert.match(state.current.message, /可能上传/)
 })
+
+/** Small synthetic browser shims. No actual recording, device access or networking. */
+function recordingSupport(t: TestContext) {
+  class Recorder {
+    static started = 0
+    static stopped = 0
+    state = 'inactive'
+    ondataavailable?: (event: { data: Blob }) => void
+    onstop?: () => void
+    start() {
+      Recorder.started++
+      this.state = 'recording'
+    }
+    stop() {
+      Recorder.stopped++
+      this.state = 'inactive'
+      queueMicrotask(() => {
+        this.ondataavailable?.({ data: new Blob(['fixture']) })
+        this.onstop?.()
+      })
+    }
+  }
+  class Decoder {
+    async decodeAudioData() {
+      const samples = new Float32Array([0, 0.5, -0.5, 0])
+      return { length: samples.length, sampleRate: 16000, numberOfChannels: 1, getChannelData: () => samples }
+    }
+  }
+  for (const [key, value] of Object.entries({ MediaRecorder: Recorder, OfflineAudioContext: Decoder })) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => {
+      if (old) Object.defineProperty(globalThis, key, old)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+  }
+  return Recorder
+}
+
+async function flushCapture() {
+  await new Promise((resolve) => setImmediate(resolve))
+}
+
+test('meter is limited to five seconds and never instantiates a recorder or provider', async (t) => {
+  const Recorder = recordingSupport(t)
+  const { controller, flags, state } = scope(t, { remoteAsr: true })
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  FakeAudio.amplitude = 32
+  await controller.testMic()
+  assert.equal(state.current.micLevel, 0.25)
+  assert.equal(state.current.recording, undefined)
+  assert.equal(state.current.wave, 'live')
+  assert.equal(Recorder.started, 0)
+  t.mock.timers.tick(5001)
+  assert.equal(flags.stopped, true)
+  assert.equal(state.current.phase, 'idle')
+  assert.equal(state.current.micLevel, undefined)
+  assert.equal(Recorder.started, 0)
+})
+
+test('meter stops immediately when its foreground page loses focus', async (t) => {
+  const { controller, state, win, flags } = scope(t)
+  await controller.testMic()
+  win.dispatchEvent(new Event('blur'))
+  assert.equal(flags.stopped, true)
+  assert.equal(state.current.micLevel, undefined)
+  assert.equal(state.current.wave, 'none')
+})
+
+test('new boot, lock, command and interruption cues honor the same local sound policy', (t) => {
+  const { controller, settings, flags } = scope(t, { voice: false, sound: true })
+  for (const key of ['bootTone', 'lockTone', 'commandTone', 'breakTone'] as const) {
+    controller[key]()
+    controller.stop()
+  }
+  assert.equal(FakeAudio.chirps, 4)
+  assert.equal(flags.requests, 0)
+  settings.sound = false
+  controller.sync()
+  controller.bootTone()
+  assert.equal(FakeAudio.chirps, 4)
+})
+
+test('a missing service or recorder fails before asking for microphone access', async (t) => {
+  const { controller, flags, state } = scope(t, { offlineAsr: true })
+  await controller.start()
+  assert.equal(flags.requests, 0)
+  assert.match(state.current.message, /服务/)
+})
+
+test('explicit local recognition releases tracks before a single WAV handoff, independent of Web Speech', async (t) => {
+  const Recorder = recordingSupport(t)
+  const seen: unknown[] = []
+  const { controller, win, flags, state, sent } = scope(
+    t,
+    { offlineAsr: true, sound: false, cloudAsr: true },
+    {
+      offlineRecognize: async (wav, language, signal) => {
+        seen.push([wav.type, wav.size, language, signal.aborted, flags.stopped])
+        return { text: '测试输入' }
+      },
+    },
+  )
+  Reflect.deleteProperty(win, 'SpeechRecognition')
+  await controller.start()
+  assert.equal(state.current.recording, true)
+  controller.finishRecording()
+  controller.finishRecording()
+  assert.equal(flags.stopped, true)
+  await flushCapture()
+  assert.deepEqual(seen, [['audio/wav', 52, 'zh-CN', false, true]])
+  assert.equal(state.current.draft, '测试输入')
+  assert.equal(state.current.phase, 'confirm')
+  assert.equal(Recorder.stopped, 1)
+  assert.deepEqual(sent, [])
+})
+
+test('local wake without a confidence score requires an anchored keyword, never a cloud handoff', async (t) => {
+  recordingSupport(t)
+  let next = 'They said Hey Jarvis, 关闭 HUD'
+  let cloud = 0
+  const { controller, settings, sent, state } = scope(
+    t,
+    { offlineAsr: true, sound: false, autoSend: true, cloudAsr: true },
+    {
+      offlineRecognize: async () => ({ text: next }),
+      remoteRecognize: async () => {
+        cloud++
+        return { text: 'never' }
+      },
+    },
+  )
+  await controller.start(true)
+  controller.finishRecording()
+  await flushCapture()
+  assert.equal(state.current.phase, 'error')
+  assert.equal(settings.hud, true)
+  next = 'Hey Jarvis，关闭 HUD'
+  await controller.start(true)
+  controller.finishRecording()
+  await flushCapture()
+  assert.equal(settings.hud, false)
+  assert.equal(cloud, 0)
+  assert.deepEqual(sent, [])
+})
+
+test('low confidence cannot bypass a wake threshold even with the exact name', async (t) => {
+  recordingSupport(t)
+  const { controller, state, settings } = scope(
+    t,
+    { offlineAsr: true, sound: false },
+    { offlineRecognize: async () => ({ text: 'Hey Jarvis，关闭 HUD', confidence: 0.02 }) },
+  )
+  await controller.start(true)
+  controller.finishRecording()
+  await flushCapture()
+  assert.equal(settings.hud, true)
+  assert.equal(state.current.phase, 'error')
+})
+
+test('a separate offline wake word arms exactly one local command, then returns to idle', async (t) => {
+  recordingSupport(t)
+  const words = ['Hey Jarvis', '切换模型']
+  const { controller, state, actions, flags, sent } = scope(
+    t,
+    { offlineAsr: true, sound: false, autoSend: true },
+    { offlineRecognize: async () => ({ text: words.shift()! }) },
+  )
+  await controller.start(true)
+  controller.finishRecording()
+  await flushCapture()
+  assert.equal(state.current.recording, true)
+  controller.finishRecording()
+  await flushCapture()
+  assert.deepEqual(actions, ['model'])
+  assert.equal(flags.requests, 2)
+  assert.deepEqual(sent, [])
+})
+
+test('remote one-shot works without Web Speech while wake never accesses the remote recognizer', async (t) => {
+  recordingSupport(t)
+  let calls = 0
+  const { controller, win, state, flags } = scope(
+    t,
+    { remoteAsr: true, sound: false },
+    {
+      remoteRecognize: async () => {
+        calls++
+        return { text: 'synthetic' }
+      },
+    },
+  )
+  Reflect.deleteProperty(win, 'SpeechRecognition')
+  await controller.start(true)
+  assert.equal(flags.requests, 0)
+  assert.equal(calls, 0)
+  await controller.start()
+  assert.match(state.current.message, /远程/)
+  controller.finishRecording()
+  await flushCapture()
+  assert.equal(state.current.phase, 'confirm')
+  assert.equal(calls, 1)
+})
+
+test('stopping, losing focus, revoking consent or switching device discards the recording', async (t) => {
+  const Recorder = recordingSupport(t)
+  let calls = 0
+  const { controller, mediaDevices, win, settings } = scope(
+    t,
+    { remoteAsr: true, sound: false },
+    {
+      remoteRecognize: async () => {
+        calls++
+        return { text: 'never' }
+      },
+    },
+  )
+  for (const cancel of [
+    controller.stop,
+    () => win.dispatchEvent(new Event('blur')),
+    () => mediaDevices.dispatchEvent(new Event('devicechange')),
+    () => {
+      settings.remoteAsr = false
+      controller.sync()
+    },
+  ]) {
+    await controller.start()
+    cancel()
+    controller.finishRecording()
+    await flushCapture()
+    assert.equal(calls, 0)
+  }
+  assert.equal(Recorder.started, 4)
+  assert.equal(Recorder.stopped, 4)
+})
+
+test('revocation between recorder finish and decoding prevents the audio handoff', async (t) => {
+  recordingSupport(t)
+  let calls = 0
+  const { controller, settings } = scope(
+    t,
+    { remoteAsr: true, sound: false },
+    {
+      remoteRecognize: async () => {
+        calls++
+        return { text: 'never' }
+      },
+    },
+  )
+  await controller.start()
+  controller.finishRecording()
+  settings.remoteAsr = false
+  controller.sync()
+  await flushCapture()
+  assert.equal(calls, 0)
+})
+
+test('a late service transcript after stop cannot auto-send or trigger a host action', async (t) => {
+  recordingSupport(t)
+  let done!: (result: { text: string }) => void
+  let request: AbortSignal | undefined
+  const { controller, actions, sent } = scope(
+    t,
+    { offlineAsr: true, autoSend: true, sound: false },
+    {
+      offlineRecognize: async (_wav, _language, signal) => {
+        request = signal
+        return new Promise((resolve) => {
+          done = resolve
+        })
+      },
+    },
+  )
+  await controller.start()
+  controller.finishRecording()
+  await flushCapture()
+  controller.stop()
+  assert.equal(request?.aborted, true)
+  done({ text: '截图' })
+  await flushCapture()
+  assert.deepEqual(actions, [])
+  assert.deepEqual(sent, [])
+})
+
+test('fifteen seconds of silence never result in remote audio transfer', async (t) => {
+  recordingSupport(t)
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  let calls = 0
+  const { controller, flags, state } = scope(
+    t,
+    { remoteAsr: true, sound: false },
+    {
+      remoteRecognize: async () => {
+        calls++
+        return { text: 'never' }
+      },
+    },
+  )
+  await controller.start()
+  t.mock.timers.tick(15010)
+  await flushCapture()
+  assert.equal(flags.stopped, true)
+  assert.equal(calls, 0)
+  assert.match(state.current.message, /丢弃/)
+})
+
+test('an explicit offline synthesizer reads language transitions in order without system speech', async (t) => {
+  const calls: unknown[] = []
+  const { controller, win, state } = scope(
+    t,
+    { ...streaming, tts: 'offline', rate: 0.85, rateEn: 1.15 },
+    {
+      offlineSpeak: async (text, options) => {
+        calls.push([text, options.language, options.rate])
+        return new Blob(['fixture'])
+      },
+    },
+  )
+  Reflect.deleteProperty(win, 'speechSynthesis')
+  controller.beginStream()
+  controller.stream('你好，Wel')
+  controller.stream('come aboard. 完成')
+  controller.finish('你好，Welcome aboard. 完成。')
+  for (let i = 0; i < 3; i++) {
+    await flushCapture()
+    FakePlayback.last!.onended?.()
+  }
+  assert.deepEqual(calls, [
+    ['你好，', 'zh-CN', 0.85],
+    ['Welcome aboard.', 'en-GB', 1.15],
+    ['完成。', 'zh-CN', 0.85],
+  ])
+  assert.equal(state.current.phase, 'idle')
+})
+
+test('explicit remote speech works without a Web Speech API but never receives local status or wake phrases', async (t) => {
+  const calls: string[] = []
+  const { controller, win, state, flags } = scope(
+    t,
+    { autoRead: true, tts: 'remote', localReply: true, sound: false },
+    {
+      remoteSpeak: async (text) => {
+        calls.push(text)
+        return new Blob(['fixture'])
+      },
+    },
+  )
+  Reflect.deleteProperty(win, 'speechSynthesis')
+  controller.report()
+  assert.equal(state.current.phase, 'error')
+  await controller.start(true)
+  FakeASR.last.say('Hey Jarvis')
+  assert.deepEqual(calls, [])
+  assert.equal(flags.stopped, true)
+  controller.reply('测试句。')
+  await flushCapture()
+  assert.deepEqual(calls, ['测试句。'])
+  assert.match(state.current.message, /远程/)
+  FakePlayback.last!.onended?.()
+  assert.equal(state.current.phase, 'idle')
+})
+
+test('remote speech requires audible output and successful authorization at every phrase', async (t) => {
+  let calls = 0
+  let signal: AbortSignal | undefined
+  let finish!: (clip: Blob) => void
+  const { controller, settings } = scope(
+    t,
+    { ...streaming, volume: 0, tts: 'remote' },
+    {
+      remoteSpeak: async (_text, options) => {
+        calls++
+        signal = options.signal
+        return new Promise((resolve) => {
+          finish = resolve
+        })
+      },
+    },
+  )
+  controller.preview()
+  controller.reply('Muted output.')
+  assert.equal(calls, 0)
+  settings.volume = 0.5
+  controller.sync()
+  controller.beginStream()
+  controller.stream('One. Two.')
+  assert.equal(calls, 1)
+  settings.tts = 'system'
+  controller.sync()
+  assert.equal(signal?.aborted, true)
+  finish(new Blob(['fixture']))
+  await flushCapture()
+  assert.equal(FakePlayback.last, undefined)
+  assert.equal(calls, 1)
+})
+
+test('an unavailable offline model fails visibly, without sending the same phrase to another provider', async (t) => {
+  const { controller, state, flags } = scope(
+    t,
+    { tts: 'offline', cloudTts: true },
+    {
+      offlineSpeak: async () => {
+        throw Object.assign(Error('sensitive provider details'), { name: 'MissingModelError' })
+      },
+    },
+  )
+  controller.preview()
+  await flushCapture()
+  assert.match(state.current.message, /模型/)
+  assert.doesNotMatch(state.current.message, /sensitive/)
+  assert.equal(flags.spoken, 0)
+  assert.equal(flags.requests, 0)
+})
+
+test('a blocked synthesis getter and missing recognition constructor fail without side effects', async (t) => {
+  const { controller, win, state, flags } = scope(t, { cloudAsr: true })
+  Object.defineProperty(win, 'speechSynthesis', {
+    get() {
+      throw new DOMException('internal', 'SecurityError')
+    },
+  })
+  controller.preview()
+  assert.equal(state.current.phase, 'error')
+  assert.doesNotMatch(state.current.message, /internal/)
+  Reflect.deleteProperty(win, 'SpeechRecognition')
+  await controller.start()
+  assert.equal(state.current.phase, 'error')
+  assert.equal(flags.requests, 0)
+})
+
+test('an empty browser voice catalog times out without selecting an implicit or unapproved cloud voice', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { controller, win, flags, state } = scope(t, { cloudTts: true })
+  win.speechSynthesis.getVoices = () => []
+  controller.preview()
+  t.mock.timers.tick(4001)
+  assert.equal(state.current.phase, 'error')
+  assert.equal(flags.spoken, 0)
+  win.speechSynthesis.getVoices = () => [{ lang: 'zh-CN', name: 'Late', localService: false }]
+  win.speechSynthesis.dispatchEvent(new Event('voiceschanged'))
+  assert.equal(flags.spoken, 0)
+})
+
+test('VAD finalizes one local utterance after sustained speech and releases input before decoding', async (t) => {
+  recordingSupport(t)
+  const { controller, flags, state } = scope(
+    t,
+    { offlineAsr: true, sound: false, vad: true, vadSilence: 400 },
+    {
+      offlineRecognize: async () => ({ text: flags.stopped ? 'done' : 'track still active' }),
+    },
+  )
+  await controller.start()
+  FakeAudio.amplitude = 45
+  await new Promise((resolve) => setTimeout(resolve, 225))
+  FakeAudio.amplitude = 0
+  for (let i = 0; i < 35 && !flags.stopped; i++) await new Promise((resolve) => setTimeout(resolve, 30))
+  await flushCapture()
+  assert.equal(flags.stopped, true)
+  assert.equal(state.current.draft, 'done')
+})
+
+test('an interruption may re-arm the selected local service, never a remote recorder or an automatic host command', async (t) => {
+  const Recorder = recordingSupport(t)
+  let remote = 0
+  const { controller, flags, state, lines, actions, sent } = scope(
+    t,
+    { offlineAsr: true, bargeIn: true, listenAfterBreak: true, autoSend: true, sound: false },
+    {
+      offlineRecognize: async () => ({ text: '截图' }),
+      remoteRecognize: async () => {
+        remote++
+        return { text: 'never' }
+      },
+    },
+  )
+  controller.preview()
+  await interrupt(lines, flags)
+  assert.equal(state.current.recording, true)
+  controller.finishRecording()
+  await flushCapture()
+  assert.equal(Recorder.started, 1)
+  assert.equal(remote, 0)
+  assert.equal(state.current.reviewAction, true)
+  assert.deepEqual(actions, [])
+  assert.deepEqual(sent, [])
+  await controller.confirm()
+  assert.deepEqual(actions, ['screenshot'])
+})
+
+test('remote ASR selection cannot intercept a post-interruption dictation', async (t) => {
+  const Recorder = recordingSupport(t)
+  const { controller, flags, state, lines } = scope(t, {
+    remoteAsr: true,
+    bargeIn: true,
+    listenAfterBreak: true,
+    sound: false,
+  })
+  controller.preview()
+  await interrupt(lines, flags)
+  assert.equal(Recorder.started, 0)
+  assert.equal(FakeASR.last.processLocally, true)
+  assert.equal(state.current.phase, 'listening')
+})
+
+test('a blocked microphone API is handled before service recording or level monitoring', async (t) => {
+  const { controller, state, flags } = scope(t, { remoteAsr: true })
+  Object.defineProperty(navigator, 'mediaDevices', {
+    get() {
+      throw new DOMException('hidden', 'SecurityError')
+    },
+  })
+  await controller.start()
+  assert.match(state.current.message, /麦克风接口/)
+  await controller.testMic()
+  assert.match(state.current.message, /麦克风接口/)
+  assert.equal(flags.requests, 0)
+})
+
+test('API dictation can keep paired local wake without sending wake audio to the API', async (t) => {
+  recordingSupport(t)
+  const calls: string[] = []
+  const { controller, settings } = scope(
+    t,
+    { remoteAsr: true, sound: false },
+    {
+      pairedLocalAsr: () => true,
+      offlineRecognize: async () => {
+        calls.push('local')
+        return { text: 'Hey Jarvis, 关闭反应堆' }
+      },
+      remoteRecognize: async () => {
+        calls.push('remote')
+        return { text: 'never' }
+      },
+    },
+  )
+  await controller.start(true)
+  controller.finishRecording()
+  await flushCapture()
+  assert.deepEqual(calls, ['local'])
+  assert.equal(settings.reactor, false)
+})

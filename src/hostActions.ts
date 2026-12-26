@@ -1,6 +1,14 @@
 import { modalVisible } from './layout'
 
-export type HostAction = 'scrollUp' | 'scrollDown' | 'top' | 'bottom' | 'sendDraft' | 'clear'
+export type HostAction =
+  | 'scrollUp'
+  | 'scrollDown'
+  | 'top'
+  | 'bottom'
+  | 'sendDraft'
+  | 'clear'
+  | 'model'
+  | 'screenshot'
 
 // Exact accessible names from DSH 0.3/0.4. The same primary button may instead
 // stop a run, steer, resume, or retry. Never infer Send from position or icon.
@@ -67,6 +75,25 @@ export function dshAction(action: HostAction, expectedId?: string): boolean {
     if (!body || !current || (expectedId !== undefined && expectedId !== current)) return false
     const scroll = single(body, '[data-conversation-scroll]')
     if (!scroll || scroll.closest('[data-conversation-content]') !== body) return false
+    if (action === 'screenshot') return false
+    if (action === 'model') {
+      if (!expectedId) return false
+      const card = single(scroll, '[data-composer-card]')
+      if (!card || (card.dataset.composerSession !== undefined && card.dataset.composerSession !== current))
+        return false
+      const select = single<HTMLButtonElement>(
+        card,
+        ['请选择模型', '选择模型', 'Select model']
+          .map(
+            (name) =>
+              'button[type="button"][aria-haspopup="menu"][aria-expanded="false"][aria-label^="' +
+              name +
+              '"]:not([aria-busy="true"])',
+          )
+          .join(','),
+      )
+      return activate(select)
+    }
     if (action !== 'sendDraft' && action !== 'clear') {
       const max = scroll.scrollHeight - scroll.clientHeight
       if (max <= 0) return false

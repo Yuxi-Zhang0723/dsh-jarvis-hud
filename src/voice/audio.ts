@@ -3,6 +3,9 @@ import type { Settings } from '../settings'
 /** Original continuous sweeps. No samples, melodies, musical pitches or external URLs. */
 const sweeps = {
   // start Hz, inflection Hz, end Hz, duration seconds, peak gain
+  boot: [315, 980, 1560, 0.205, 0.058],
+  lock: [1380, 1695, 680, 0.126, 0.048],
+  command: [805, 1555, 1305, 0.095, 0.049],
   wake: [540, 1290, 1715, 0.105, 0.066],
   scan: [1490, 930, 260, 0.165, 0.038],
   confirm: [780, 1325, 1165, 0.088, 0.05],
@@ -24,6 +27,11 @@ export class AudioGraph {
   private readonly samples = new Uint8Array(1024)
 
   constructor(private readonly signal: AbortSignal) {
+    if (signal.aborted) {
+      this.ready = Promise.resolve()
+      this.close()
+      return
+    }
     signal.addEventListener(
       'abort',
       () => {
@@ -125,6 +133,8 @@ export class AudioGraph {
 
   async play(blob: Blob, volume: number, ended: () => void): Promise<void> {
     if (blob.size === 0 || blob.size > 16 * 1024 * 1024) throw new Error('Invalid audio length')
+    this.signal.throwIfAborted()
+    if (!this.running) await this.ready
     this.signal.throwIfAborted()
     const audio = await this.context.decodeAudioData(await blob.arrayBuffer())
     this.signal.throwIfAborted()

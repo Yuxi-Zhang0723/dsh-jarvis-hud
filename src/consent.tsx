@@ -2,6 +2,26 @@ import React, { useLayoutEffect, useRef, useState } from 'react'
 
 // Never inherit a grant from settings storage, URL parameters or a previous page.
 export const warnings = {
+  pair: [
+    '连接本机语音服务？',
+    '仅向 127.0.0.1:17861 发送本次配对码和空状态请求。请确认服务由你本人启动。选择离线引擎后，听写音频或朗读文字将交给该本机进程。不会自动启用云端。',
+  ],
+  remoteAsr: [
+    '允许 API 云端听写？',
+    '普通听写会通过本机服务将音频发送给你配置的第三方识别服务，可能留存录音并计费。仅本次授权，唤醒与打断后的听写仍限本地。',
+  ],
+  remoteTts: [
+    '允许 API 云端合成？',
+    '试听和朗读文本将经本机服务发送给你配置的第三方合成服务，可能被留存并计费。授权自动朗读后新回复、流式分句也可能外发。',
+  ],
+  model: [
+    '打开模型选择器？',
+    '仅尝试打开当前会话的原生模型菜单。宿主可能联网加载模型列表。请手动核对模型及费用后选择。',
+  ],
+  screenshot: [
+    '截取一帧并保存到本机？',
+    '浏览器将请求你选择要截取的窗口或屏幕。图像可能包含敏感信息。只保存一张 PNG，不申请系统音频，不发送到聊天或云端。若宿主不支持，请使用系统截图键。',
+  ],
   localReply: [
     '启用本地简短应答？',
     '唤醒、指令和模拟报告可使用本机音色或已授权的本地适配器播报。旁人可能听到。单独说唤醒词后，播完短答会再打开一次本地麦克风接收指令。不会为应答自动改用云端音色。',
@@ -89,7 +109,7 @@ export function Notice({ item, close }: { item: Action; close: () => void }) {
       <h3>{title}</h3>
       <p>{body}</p>
       <p>
-        {['install', 'send', 'sendDraft', 'clear', 'fill'].includes(item.risk)
+        {['install', 'send', 'sendDraft', 'clear', 'fill', 'model', 'screenshot'].includes(item.risk)
           ? '仅执行这一次。'
           : item.risk === 'pageAccess'
             ? '仅授权当前页面。'

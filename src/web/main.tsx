@@ -10,18 +10,20 @@ import { pageAdapter } from './adapter'
 import controls from '../controls.css'
 import overlay from './overlay.css'
 
-interface Local {
+export interface Local {
   get(keys: string[]): Promise<Record<string, string>>
   set(items: Record<string, string>): Promise<void>
   remove(key: string): Promise<void>
 }
-declare const chrome: { storage: { local: Local } }
-type Controller = { toggle(): void }
-const isolated = globalThis as typeof globalThis & { __jvOverlay?: Controller }
+export interface Registry {
+  __jvOverlay?: { toggle(): void }
+}
+// The userscript's one menu callback lives for this document. Keep its
+// registry private to the bundled module, off the host's window.
+const menu: Registry = {}
 
-// Only the extension's own allowlisted, non-sensitive preferences. No site localStorage, URL or transcript.
-async function preferences(): Promise<Preferences> {
-  const store = chrome.storage.local
+// Only the HUD's two ordinary preferences. Never fall back to site storage.
+async function preferences(store: Local): Promise<Preferences> {
   const keys = [preferenceKey, layoutKey]
   const memory: Record<string, string> = await store.get(keys).catch(() => ({}))
   return {
@@ -152,42 +154,45 @@ function App({ runtime: r, remove }: { runtime: Runtime; remove: () => void }) {
     </div>
   )
 }
-async function inject() {
-  if (isolated.__jvOverlay) return isolated.__jvOverlay.toggle()
-  if (!document.body || !/^https?:$/.test(location.protocol)) return
+export async function inject(store: Local, registry: Registry = menu) {
+  if (registry.__jvOverlay) return registry.__jvOverlay.toggle()
+  if (window.top !== window.self || !document.body || !/^https?:$/.test(location.protocol)) return
   let disposed = false
-  const controller = {
-    toggle: () => {
-      disposed = true
-      delete isolated.__jvOverlay
-    },
-  }
-  isolated.__jvOverlay = controller
-  const storage = await preferences()
-  if (disposed) return
-  const anchor = document.createElement('div')
-  anchor.setAttribute('data-jarvis-overlay', '')
-  const scope = anchor.attachShadow({ mode: 'closed' })
-  document.documentElement.appendChild(anchor)
   let runtime: Runtime | undefined
   let root: ReturnType<typeof createRoot> | undefined
+  const anchor = document.createElement('div')
+  anchor.setAttribute('data-jarvis-overlay', '')
   const observer = new MutationObserver(() => {
     if (!anchor.isConnected) remove()
   })
   function remove() {
     if (disposed) return
     disposed = true
-    delete isolated.__jvOverlay
+    delete registry.__jvOverlay
     observer.disconnect()
     window.removeEventListener('pagehide', remove)
-    runtime?.dispose()
     try {
-      root?.unmount()
+      runtime?.dispose()
     } finally {
-      anchor.remove()
+      try {
+        root?.unmount()
+      } finally {
+        anchor.remove()
+      }
     }
   }
+  // A second activation or pagehide can cancel even a pending storage read.
+  const controller = { toggle: remove }
+  registry.__jvOverlay = controller
+  window.addEventListener('pagehide', remove)
   try {
+    const storage = await preferences(store)
+    if (disposed) return
+    // A toolbar script and a userscript may coexist. Never attach a second
+    // microphone controller, or take ownership of someone else's mount.
+    if (document.querySelector('[data-jarvis-overlay]')) return remove()
+    const scope = anchor.attachShadow({ mode: 'closed' })
+    document.documentElement.appendChild(anchor)
     runtime = createRuntime({
       web: true,
       scope,
@@ -197,12 +202,14 @@ async function inject() {
     })
     root = createRoot(scope, { onUncaughtError: () => queueMicrotask(remove) })
     observer.observe(document.documentElement, { childList: true })
-    window.addEventListener('pagehide', remove)
-    controller.toggle = () => {
-      if (!runtime?.snapshot().quick && !scope.querySelector('[data-jv-panel=console]:not([inert])'))
-        runtime?.toggleQuick()
-      else remove()
-    }
+    // The MV3 toolbar can rescue a launcher displaced by host controls.
+    // The userscript menu always removes an existing mount in one click.
+    if (registry !== menu)
+      controller.toggle = () => {
+        if (!runtime?.snapshot().quick && !scope.querySelector('[data-jv-panel=console]:not([inert])'))
+          runtime?.toggleQuick()
+        else remove()
+      }
     const s = runtime.snapshot().settings
     if (!s.enabled || !s.panel) runtime.toggleQuick()
     root.render(<App runtime={runtime} remove={remove} />)
@@ -210,6 +217,3 @@ async function inject() {
     remove()
   }
 }
-void inject().catch(() => {
-  delete isolated.__jvOverlay
-})

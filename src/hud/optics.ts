@@ -227,6 +227,71 @@ function beamEdge(ctx: Surface, view: View, y: number, clock: Motion, settings: 
   ctx.restore()
 }
 
+/** A commanded scan has an expanding reference wave and matching cursors
+ * on the side scales. Never draw the wave across third-party page content. */
+function registration(ctx: Surface, view: View, s: Settings, clock: Motion, y: number, phase: number) {
+  const { w, h, cx, cy, side, floating, light } = view
+  const energy = Math.sin(Math.PI * phase)
+  const ink = accent(light)
+  ctx.save()
+  if (!floating && s.reactor && s.scanEcho && clock.quality > 0.5) {
+    const span = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy))
+    const radius = side * 0.115 + (span - side * 0.115) * (phase * (1.55 - 0.55 * phase))
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.rotate(phase * 0.18)
+    ctx.globalAlpha = energy * 0.21 * s.scanEcho
+    ctx.lineWidth = 0.9
+    ctx.strokeStyle = ink
+    ctx.beginPath()
+    ctx.arc(0, 0, radius, 0, tau)
+    ctx.stroke()
+    if (clock.quality > 0.74) {
+      ctx.setLineDash([0.9, 5.5])
+      ctx.beginPath()
+      ctx.arc(0, 0, Math.max(1, radius - 6), 0, tau)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+  if (s.targeting)
+    for (const dir of [-1, 1]) {
+      ctx.save()
+      ctx.translate(w / 2 + dir * (w / 2 - 13), y)
+      ctx.scale(-dir, 1)
+      ctx.globalAlpha = energy * (floating ? 0.34 : 0.9)
+      polyline(
+        ctx,
+        [
+          [0, -19],
+          [0, -7],
+          [7, 0],
+          [0, 7],
+          [0, 19],
+        ],
+        ink,
+        1.15,
+      )
+      polyline(
+        ctx,
+        [
+          [11, -3],
+          [14, 0],
+          [11, 3],
+        ],
+        amber(light),
+        1.3,
+      )
+      ctx.fillStyle = ink
+      for (let i = 0; i < 9; i++) {
+        ctx.globalAlpha *= 0.81
+        ctx.fillRect(0, -23 - i * 5, i % 4 ? 3 : 8, 0.9)
+      }
+      ctx.restore()
+    }
+  ctx.restore()
+}
+
 /** No pointer tracking. A symmetric pair of brackets follows the intersections
  * of the scan plane with the circular gauge, or the page margins in overlay mode. */
 export function sweep(ctx: Surface, view: View, settings: Settings, clock: Motion, scan: number) {
@@ -244,6 +309,7 @@ export function sweep(ctx: Surface, view: View, settings: Settings, clock: Motio
   ctx.fillStyle = beam
   ctx.fillRect(0, y - trail, w, trail)
   beamEdge(ctx, view, y, clock, settings, flash)
+  if (flash) registration(ctx, view, settings, clock, y, fraction)
   const r = side * 0.525
   const height = y - cy
   const crosses = !floating && settings.reactor && Math.abs(height) < r
@@ -267,6 +333,10 @@ export function sweep(ctx: Surface, view: View, settings: Settings, clock: Motio
       ctx.fillStyle = corona
       ctx.fillRect(-21, -21, 42, 42)
       ctx.restore()
+    }
+    if (!settings.targeting) {
+      ctx.restore()
+      continue
     }
     if (settings.scanEcho && !floating && clock.quality > 0.54) {
       ctx.save()

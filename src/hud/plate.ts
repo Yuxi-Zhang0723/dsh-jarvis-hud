@@ -1,6 +1,9 @@
 import type { Settings } from '../settings'
+import { packets, track, type Track } from './signals'
 import type { Motion } from './animation'
-import { etching, dial, meter, showMeter } from './instrument'
+import { instruments, scale } from './calibration'
+import type { Sequence } from './sequence'
+import { etching, dial, meter, meterShade, showMeter } from './instrument'
 import { depthRings, pageEdges, sweep, polyline as stroke } from './optics'
 
 type Surface = CanvasRenderingContext2D
@@ -8,12 +11,13 @@ type XY = readonly [number, number]
 export type Trace = XY[]
 const tau = 2 * Math.PI
 const cyan = '#00e8ff'
-const warm = '#ff9522'
 
 export interface View {
   w: number
   h: number
   side: number
+  /** Width of the plugin's reserved landing stage, in local CSS pixels. */
+  stageWidth?: number
   cx: number
   cy: number
   floating: boolean
@@ -76,8 +80,8 @@ function drawGrid(ctx: Surface, view: View) {
   // Fan traces outwards from the gauge, mirrored in both axes.
   for (const u of [-1, 1]) {
     for (const v of [-1, 1]) {
-      for (let i = 0; i < 9; i++) {
-        const angle = 0.085 + i * 0.098
+      for (let i = 0; i < 7; i++) {
+        const angle = 0.08 + i * 0.117 + noise(i + 4) * 0.028
         const radius = side * (0.515 + noise(i) * 0.055)
         const x = Math.cos(angle) * radius
         const y = Math.sin(angle) * radius
@@ -90,7 +94,7 @@ function drawGrid(ctx: Surface, view: View) {
           [u * (elbow + dy), v * (y + dy)],
           [u * extent, v * (y + dy)],
         ]
-        stroke(ctx, pts, i % 3 ? '#36bde321' : '#36bde336', 0.85)
+        stroke(ctx, pts, i % 3 ? '#36bde318' : '#36bde32e', 0.85)
         ctx.fillStyle = '#4bd8ff77'
         ctx.fillRect(u * x - 1, v * y - 1, 2, 2)
         if (i % 2 === 0) traces.push(pts)
@@ -144,69 +148,6 @@ function corona(ctx: Surface, side: number, intensity: number) {
   ctx.restore()
 }
 
-function gauge(ctx: Surface, side: number) {
-  ctx.save()
-  ctx.scale(side / 500, side / 500)
-  const arc = (r: number, colour: string, width = 1, a = 0, l = tau) => {
-    ctx.beginPath()
-    ctx.strokeStyle = colour
-    ctx.lineWidth = width
-    ctx.arc(0, 0, r, a, a + l)
-    ctx.stroke()
-  }
-  arc(221, '#00daff50', 0.72)
-  arc(244, '#46c8ff35', 0.7)
-  arc(257, '#46c8ff23', 0.6)
-  for (let i = 0; i < 360; i++) {
-    ctx.rotate(tau / 360)
-    const tip = i % 15 === 0 ? 211 : i % 5 === 0 ? 215 : 218
-    stroke(
-      ctx,
-      [
-        [0, 220],
-        [0, tip],
-      ],
-      i % 15 === 0 ? '#69efff9e' : '#55c8f050',
-      0.85,
-    )
-  }
-  for (let i = 0; i < 8; i++) {
-    ctx.rotate(tau / 8)
-    arc(229, '#00e8ff7e', 1, 0.07, 0.26)
-    arc(229, '#00e8ff2e', 1, 0.36, 0.34)
-    arc(236, i % 4 ? '#36cfff80' : '#ff9522c0', 2.5, 0.09, 0.076)
-    stroke(
-      ctx,
-      [
-        [-4.5, 240],
-        [0, 233],
-        [4.5, 240],
-      ],
-      i % 2 ? '#53e0ff9b' : '#ff9522bd',
-    )
-    stroke(
-      ctx,
-      [
-        [0, 248],
-        [0, 264],
-      ],
-      '#53e0ff62',
-      0.8,
-    )
-  }
-  if (side > 395) {
-    ctx.font = '8px ui-monospace, monospace'
-    ctx.textAlign = 'center'
-    ctx.fillStyle = '#7cd9fa85'
-    for (let i = 0; i < 8; i++) {
-      ctx.rotate(tau / 16)
-      ctx.fillText(String(i * 45 + 22.5).padStart(5, '0') + '°', 0, -230)
-      ctx.rotate(tau / 16)
-    }
-  }
-  ctx.restore()
-}
-
 export function drawPlate(ctx: Surface, view: View, settings: Settings, fallback: boolean) {
   const { w, h, side } = view
   const liveCore = settings.effects && settings.reactor
@@ -219,7 +160,7 @@ export function drawPlate(ctx: Surface, view: View, settings: Settings, fallback
     const traces = settings.grid ? pageEdges(ctx, view) : []
     if (liveCore && fallback) etching(ctx, view)
     ctx.restore()
-    return traces
+    return traces.map(track)
   }
   ctx.fillStyle = '#030711'
   ctx.fillRect(0, 0, w, h)
@@ -245,14 +186,15 @@ export function drawPlate(ctx: Surface, view: View, settings: Settings, fallback
     }
   }
   const traces = settings.grid ? drawGrid(ctx, view) : []
-  if (liveCore) gauge(ctx, side)
+  if (liveCore && showMeter(view, settings)) meterShade(ctx, view)
+  if (liveCore) scale(ctx, view, settings)
   if (liveCore && fallback) etching(ctx, view)
   if (settings.effects && settings.scanlines) {
     ctx.fillStyle = '#4aaee409'
     for (let y = -view.cy; y < h - view.cy; y += 4) ctx.fillRect(-view.cx, y, w, 1)
   }
   ctx.restore()
-  return traces
+  return traces.map(track)
 }
 
 const specks = Array.from({ length: 204 }, (_, i) => ({
@@ -267,10 +209,11 @@ export function drawMotion(
   ctx: Surface,
   view: View,
   settings: Settings,
-  traces: Trace[],
+  traces: Track[],
   clock: Motion,
   scan: number,
   fallback: boolean,
+  sequence: Sequence,
 ) {
   const { boost, quality } = clock
   const { w, h, floating, light } = view
@@ -339,34 +282,10 @@ export function drawMotion(
     }
     ctx.globalAlpha = 1
   }
-  for (const [i, trace] of traces.entries()) {
-    const phase = (clock.flow * 0.27 + noise(i) * 5) % 5
-    if (phase >= 3) continue
-    const segment = Math.floor(phase)
-    const start = trace[segment]!,
-      end = trace[segment + 1]!
-    const t = phase % 1
-    const project = (u: number): XY => [
-      start[0] + (end[0] - start[0]) * u,
-      start[1] + (end[1] - start[1]) * u,
-    ]
-    const head = project(t)
-    const colour = i % 7 ? (light ? '#00688c' : cyan) : light ? '#b5570c' : warm
-    const alpha = Math.sin((phase * Math.PI) / 3) * (floating ? 0.5 : 0.78)
-    if (settings.glow && quality > 0.68) {
-      ctx.globalAlpha = alpha * 0.12 * settings.intensity
-      stroke(ctx, [project(Math.max(0, t - 0.2)), head], colour, 3.2)
-    }
-    ctx.globalAlpha = alpha
-    stroke(ctx, [project(Math.max(0, t - 0.12)), head], colour, 1.1)
-    ctx.fillStyle = light ? colour : '#d8ffff'
-    ctx.fillRect(head[0] - 1, head[1] - 1, 2, 2)
-    if (quality > 0.52 && t > 0.26) {
-      ctx.globalAlpha *= 0.55
-      stroke(ctx, [project(t - 0.26), project(t - 0.21)], colour, 0.8)
-    }
-  }
+  packets(ctx, traces, view, settings, clock)
+  instruments(ctx, view, settings, clock, sequence)
   ctx.restore()
-  if (showMeter(view, settings)) meter(ctx, view, clock)
-  sweep(ctx, view, settings, clock, scan)
+  if (showMeter(view, settings)) meter(ctx, view, clock, sequence)
+  const startup = sequence.boot < 1 && settings.scanlines
+  sweep(ctx, view, settings, clock, scan <= 1 ? scan : startup ? sequence.boot : scan)
 }

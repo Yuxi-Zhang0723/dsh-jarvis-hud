@@ -170,7 +170,8 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number, g
             id === 'console' &&
             ['starting', 'listening', 'wake', 'confirm', 'speaking'].includes(r.snapshot().voice.phase) &&
             (!r.scope.querySelector('.jv-settings') ||
-              !['starting', 'speaking'].includes(r.snapshot().voice.phase))
+              (!['starting', 'speaking'].includes(r.snapshot().voice.phase) &&
+                r.snapshot().voice.micLevel === undefined))
           )
             r.stop()
           continue

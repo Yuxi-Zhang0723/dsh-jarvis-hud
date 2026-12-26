@@ -1,0 +1,17 @@
+{
+  "origins": ["dsh-app://app"],
+  "asr": {
+    "engine": "",
+    "executable": "",
+    "model": "",
+    "tokens": ""
+  },
+  "tts": {
+    "engine": "",
+    "executable": "",
+    "zh-CN": { "model": "", "config": "" },
+    "en-GB": { "model": "", "config": "" }
+  },
+  "remoteAsr": { "url": "", "apiKey": "", "model": "" },
+  "remoteTts": { "url": "", "apiKey": "", "model": "", "voice": "" }
+}

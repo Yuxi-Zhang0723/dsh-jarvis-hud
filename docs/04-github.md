@@ -58,12 +58,15 @@ cp "$asset" "$stable"
 cmp "$asset" "$stable"
 tar -tzf "$asset"
 browser="dist/jarvis-hud-browser-${version}.zip"
+script="dist/jarvis-hud-${version}.user.js"
+voice="dist/jarvis-voice-${version}.zip"
 unzip -l "$browser"
-shasum -a 256 "$asset" "$stable" "$browser"
+unzip -l "$voice"
+shasum -a 256 "$asset" "$stable" "$browser" "$script" "$voice"
 git status -sb
 git ls-remote origin refs/heads/main
 git rev-parse HEAD
-gh release create "v${version}" "$asset" "$stable" "$browser" --target "$(git rev-parse HEAD)" \
+gh release create "v${version}" "$asset" "$stable" "$browser" "$script" "$voice" --target "$(git rev-parse HEAD)" \
   --title "J.A.R.V.I.S. HUD ${version}" --generate-notes
 ```
 

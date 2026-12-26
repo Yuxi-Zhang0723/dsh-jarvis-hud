@@ -2,7 +2,11 @@
 
 | 可以提交的路径 | 职责 |
 | --- | --- |
-| web、src/web | B 独立清单、工具栏入口、网页选择器、受控适配与透明叠加层 |
+| src/VoiceDiagnostics.tsx、src/localVoice.ts、src/voice/capture.ts | 电平、本机临时配对、限时录音与 WAV 转换 |
+| scripts/local_voice.py、scripts/windows_voice.py、start-windows.cmd | 用户手动启动的回环服务和 Windows 离线引擎 |
+| src/OrbitMenu.tsx、src/snapshot.ts | 径向操作与逐次确认的截屏 |
+| src/hud/calibration.ts、sequence.ts、signals.ts、surfaces.ts | 开机、模拟准星与线框着色 |
+| web、src/web | B 扩展和用户脚本入口、网页选择器、受控适配与透明叠加层 |
 | src/platform.ts、src/dsh.ts、src/hostActions.ts | 共用接口与 A 版宿主绑定、语音页面操作 |
 | src/index.ts、src/client.tsx | Host 发现、Client 插槽注册、主题和会话生命周期 |
 | src/keyboard.ts、src/ShortcutEditor.tsx | 客户端按键方案、快捷键录制与冲突检查 |
@@ -19,4 +23,4 @@
 | scripts/voice_pack.py、tests/voice_pack_test.py | 独立离线工具与模拟模型测试，客户端不运行 Python |
 | lib、locale、icon.svg、包清单、锁文件、补丁、说明与许可 | Git 安装所需构建产物及使用信息 |
 
-**仅在本机保留** `private/voice.local.json`、*.jvpack、模型、录音、API 地址、密钥、自定义音色参数、个人路径、.env 文件及日志。项目已设置 .gitignore。实际配置文件不会被分发。离线提供方直接读取这份私有文件，皮肤在明确授权后把朗读正文送给适配器并接收合成音频。若曾误提交秘密，新增忽略规则不能撤销已有历史，应立即撤销或轮换相关密钥并处理历史记录。
+**仅在本机保留** `private/local-voice.json`、 `private/voice.local.json`、*.jvpack、模型、录音、API 地址、密钥、自定义音色参数、个人路径、.env 文件及日志。项目已设置 .gitignore。实际配置文件不会被分发。离线提供方直接读取这份私有文件，皮肤在明确授权后把朗读正文送给适配器并接收合成音频。若曾误提交秘密，新增忽略规则不能撤销已有历史，应立即撤销或轮换相关密钥并处理历史记录。

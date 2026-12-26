@@ -1,3 +1,4 @@
+import { VoiceDiagnostics } from './VoiceDiagnostics'
 import { ShortcutEditor } from './ShortcutEditor'
 import { listSystemVoices } from './voice'
 import { desktopLabels } from './keyboard'
@@ -18,6 +19,10 @@ import type { Props } from './Panel'
 type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
 const effects: [Flag, string][] = [
   ['hud', 'HUD 背景'],
+  ['bootSequence', '启动自检序列'],
+  ['targeting', '目标锁定与标线'],
+  ['radial', '环形快捷菜单'],
+  ['bootSound', '首次交互时播放开机音'],
   ['panel', '悬浮面板'],
   ['diagnostics', '独立仪表面板'],
   ['journal', '状态日志面板'],
@@ -39,6 +44,8 @@ const effects: [Flag, string][] = [
   ['simulatedMeters', '模拟仪表'],
 ]
 const sliders = {
+  bootDuration: '开机序列 · ms',
+  reticleSpeed: '目标锁定速度',
   scanEcho: '扫描残影',
   interference: '微弱干扰',
   panelDuration: '面板过渡 · ms',
@@ -133,7 +140,7 @@ export function SettingsPage({ runtime: r, state }: Props) {
         {sliders[k]}
         <output>
           {s[k].toFixed(
-            ['snap', 'density', 'vadSilence', 'panelDuration', 'pause', 'pauseEn'].includes(k)
+            ['bootDuration', 'snap', 'density', 'vadSilence', 'panelDuration', 'pause', 'pauseEn'].includes(k)
               ? 0
               : k === 'vadThreshold'
                 ? 3
@@ -162,7 +169,7 @@ export function SettingsPage({ runtime: r, state }: Props) {
       {failure && <p role="alert">{failure} 已停用皮肤。可先选性能模式，再重新启用。</p>}
       <header>
         <div>
-          <small>J.A.R.V.I.S. &nbsp; / &nbsp; HUD · 1.4 · {desktopLabels[r.device]}</small>
+          <small>J.A.R.V.I.S. &nbsp; / &nbsp; HUD · 1.5 · {desktopLabels[r.device]}</small>
           <h2>{r.web ? '网页全息叠加' : '全息界面'}</h2>
         </div>
         {toggle('enabled', '启用皮肤')}
@@ -209,6 +216,8 @@ export function SettingsPage({ runtime: r, state }: Props) {
         <div className="jv-grid jv-ranges">
           {(
             [
+              'bootDuration',
+              'reticleSpeed',
               'scanEcho',
               'interference',
               'panelDuration',
@@ -264,6 +273,21 @@ export function SettingsPage({ runtime: r, state }: Props) {
             试听确认音
           </button>
         </div>
+        <div className="jv-line">
+          {(
+            [
+              ['开机', 'bootTone'],
+              ['锁定', 'lockTone'],
+              ['指令', 'commandTone'],
+              ['打断', 'breakTone'],
+              ['扫描', 'scanTone'],
+            ] as const
+          ).map(([name, k]) => (
+            <button key={k} type="button" disabled={!s.enabled || !s.sound} onClick={() => r.voice[k]()}>
+              试听{name}音
+            </button>
+          ))}
+        </div>
         <p>唤醒、扫描、执行和打断音均在本机合成。关闭「本地提示与扫描音」可单独关闭提示音。</p>
         <div className="jv-grid">
           {slide('volume')}
@@ -307,6 +331,7 @@ export function SettingsPage({ runtime: r, state }: Props) {
         )}
         {s.voice && (
           <>
+            <VoiceDiagnostics runtime={r} state={state} />
             <div className="jv-grid">
               <label className="jv-line">
                 语言
@@ -323,7 +348,12 @@ export function SettingsPage({ runtime: r, state }: Props) {
                 <select
                   value={s.tts}
                   onChange={(e) => {
-                    if (e.target.value === 'bridge')
+                    if (e.target.value === 'offline') r.patch({ tts: 'offline' })
+                    else if (e.target.value === 'remote')
+                      consent.ask('remoteTts', () => {
+                        if (r.snapshot().service === state.service) r.patch({ tts: 'remote' })
+                      })
+                    else if (e.target.value === 'bridge')
                       consent.ask('bridge', () => {
                         if (r.hasBridge()) r.patch({ tts: 'bridge' })
                       })
@@ -331,6 +361,8 @@ export function SettingsPage({ runtime: r, state }: Props) {
                   }}
                 >
                   <option value="system">系统优选</option>
+                  {state.service?.tts && <option value="offline">本机 · {state.service.tts}</option>}
+                  {state.service?.remoteTts && <option value="remote">API 云端合成</option>}
                   {!r.web && (
                     <option value="bridge" disabled={!r.hasBridge()}>
                       Piper / Coqui 桥接{r.hasBridge() ? '' : '（未接入）'}
@@ -389,7 +421,8 @@ export function SettingsPage({ runtime: r, state }: Props) {
               )}
             </div>
             <p>
-              灵敏度越高，唤醒所需置信度越低。发声阈值越高，越不易被噪音触发。端点检测在说话后持续静音时提前收音。打断后请等提示再说下一句。只在前台按次启动，失焦即停止。
+              灵敏度越高，Web Speech
+              唤醒所需置信度越低，本机服务唤醒所需的音量也越低。发声阈值越高，越不易被噪音触发。端点检测在说话后持续静音时提前收音。打断后请等提示再说下一句。只在前台按次启动，失焦即停止。
               {r.web ? '页面适配关闭时仍可控制皮肤。' : '自动发送可能触发 DSH 工具操作。'}
             </p>
             {s.tts === 'system' && (
@@ -417,13 +450,13 @@ export function SettingsPage({ runtime: r, state }: Props) {
             </button>
             <p role="status">{v.message}</p>
             <div className="jv-risk">
-              <b>云端权限 · 仅本次</b>
+              <b>浏览器云端权限 · 仅本次</b>
               <p>
                 默认只使用本地语音。授权后浏览器可能传出音频或文本。自动优选只使用本地音色，授权后还需手选云端音色。唤醒始终限本地。刷新后授权失效。
               </p>
               <div className="jv-grid">
-                {toggle('cloudAsr', '允许云端识别')}
-                {toggle('cloudTts', '允许云端播报', s.tts === 'bridge')}
+                {toggle('cloudAsr', '允许云端识别', s.remoteAsr || s.offlineAsr)}
+                {toggle('cloudTts', '允许云端播报', s.tts !== 'system')}
               </div>
             </div>
           </>

@@ -780,3 +780,163 @@ body:has([data-jv-fx]) .jv-panel {
     grid-column: 1 / -1;
   }
 }
+.jv-lab {
+  border-block: 1px solid #32728d87;
+  background: linear-gradient(108deg, #0d405446, #09223624);
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  font-family: var(--jv-ui);
+}
+.jv-lab small,
+.jv-lab output,
+.jv-lab ol {
+  font: 12px/1.6 var(--jv-mono);
+  color: #8bd8e7;
+}
+.jv-lab input[type='password'] {
+  font: 13px var(--jv-ui);
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid #226583;
+  border-radius: 4px;
+  padding: 8px;
+  background-color: #061423;
+  color: #d8f8ff;
+}
+.jv-lab ol {
+  list-style: none;
+  padding: 0;
+}
+.jv-gain {
+  position: relative;
+  height: 14px;
+  background: #0b3249;
+  flex: 1;
+  min-width: 74px;
+}
+.jv-gain i {
+  display: block;
+  background: linear-gradient(90deg, #1276aa, #69faff);
+  height: 100%;
+  mask-image: repeating-linear-gradient(90deg, black 0px 4px, transparent 4px 6px);
+}
+.jv-gain b {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  border-left: 1px solid #ffb461;
+}
+/* Instrument bezels and narrow-band highlights. Leave the text channel clear. */
+.jv-panel:not(.jv-mini) {
+  border-color: #27648298;
+  border-top-color: #508aa6;
+  border-radius: 4px 12px 4px 12px;
+  background:
+    linear-gradient(115deg, #10436140, transparent 38%),
+    linear-gradient(180deg, #0b314436 0 40px, transparent 40px),
+    rgba(3, 15, 29, calc(0.39 + 0.59 * var(--jv-opacity)));
+}
+.jv-panel:not(.jv-mini)::before {
+  pointer-events: none;
+  left: 6%;
+  width: 88%;
+  background: linear-gradient(
+    90deg,
+    #9ceaff 0 18%,
+    transparent 18% 20%,
+    #57aace 20% 23%,
+    transparent 23% 90%,
+    #f6ac65 90% 94%,
+    transparent 94%
+  );
+  box-shadow: none;
+}
+.jv-panel .jv-body button.jv-dial,
+.jv-orbit button {
+  border: none;
+  padding: 0;
+  background: none;
+  color: #72d4ec;
+}
+.jv-body .jv-dial:hover,
+.jv-body .jv-dial[aria-expanded='true'] {
+  color: #ffd09a;
+}
+.jv-panel .jv-body > div:first-child {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.jv-panel time {
+  font-size: 21px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  color: #e0f9ff;
+}
+.jv-spectrum {
+  display: inline-block;
+  margin-right: 7px;
+  width: 17px;
+  height: 8px;
+  background: repeating-linear-gradient(115deg, #5faec8 0 2px, transparent 2px 4px);
+}
+.jv-orbit {
+  aspect-ratio: 1;
+  position: relative;
+  width: 100%;
+  max-width: 226px;
+  margin-inline: auto;
+  color: #439abc;
+  isolation: isolate;
+}
+.jv-orbit svg {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.jv-orbit button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 19%;
+  font-size: 12px;
+  color: #c1e9f7;
+}
+.jv-orbit button[aria-pressed='true'] {
+  color: #ffc181;
+}
+.jv-orbit button:hover {
+  color: white;
+}
+.jv-orbit button.jv-center {
+  display: grid;
+  gap: 1px;
+  top: 50%;
+  left: 50%;
+  width: 30%;
+  height: 30%;
+  border: 1px solid #257499;
+  border-radius: 50%;
+  background: radial-gradient(#0a324a, #061c30);
+}
+.jv-orbit .jv-center small {
+  color: #f2b072;
+  letter-spacing: 0.12em;
+  font: 10px var(--jv-mono);
+  align-self: end;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is([data-jv-fx], [data-fx]) .jv-orbit svg {
+    animation: jv-orbit-lock calc(0.26s / var(--jv-speed, 1)) ease-out both;
+  }
+  @keyframes jv-orbit-lock {
+    from {
+      opacity: 0.3;
+      transform: scale(0.91) rotate(-12deg);
+    }
+  }
+}

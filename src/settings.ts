@@ -69,7 +69,15 @@ export interface Settings {
   language: 'zh-CN' | 'en-GB'
   rate: number
   volume: number
-  tts: 'system' | 'bridge'
+  tts: 'system' | 'bridge' | 'offline' | 'remote'
+  offlineAsr: boolean
+  remoteAsr: boolean
+  bootSequence: boolean
+  targeting: boolean
+  bootDuration: number
+  reticleSpeed: number
+  bootSound: boolean
+  radial: boolean
   systemVoice: string
   simulatedMeters: boolean
   spin: number
@@ -81,6 +89,8 @@ export interface Settings {
   speakKey: string
 }
 export const permissionsOff = {
+  offlineAsr: false,
+  remoteAsr: false,
   systemVoice: '',
   localReply: false,
   streamRead: false,
@@ -95,6 +105,11 @@ export const permissionsOff = {
 // Original cinematic tuning. Echo is the decay of the trailing scan, interference
 // is restrained lateral distortion. All 0..2 optics controls are unitless multipliers.
 export const cinema = {
+  // Startup in milliseconds and lock speed in multiples of the quiet sweep.
+  bootSequence: true,
+  targeting: true,
+  bootDuration: 1800,
+  reticleSpeed: 1,
   scanEcho: 0.8,
   interference: 0.35,
   panelDuration: 230,
@@ -129,6 +144,7 @@ export const cinema = {
 }
 export const ultra = {
   ...cinema,
+  reticleSpeed: 1.35,
   scanEcho: 1.25,
   interference: 0.65,
   panelDuration: 280,
@@ -146,6 +162,8 @@ export const ultra = {
 }
 export const performanceMode = {
   ...cinema,
+  bootSequence: false,
+  targeting: false,
   scanEcho: 0,
   interference: 0,
   panelDuration: 0,
@@ -176,6 +194,8 @@ export const voiceProfiles = {
 export const defaults: Settings = {
   ...cinema,
   ...permissionsOff,
+  bootSound: false,
+  radial: true,
   journal: false,
   journalFolded: false,
   muted: false,
@@ -204,6 +224,8 @@ export const defaults: Settings = {
   ...systemKeys('classic'),
 }
 export const bounds = {
+  bootDuration: [600, 4000, 50],
+  reticleSpeed: [0, 2, 0.05],
   panelDuration: [0, 600, 10],
   scanEcho: [0, 2, 0.05],
   interference: [0, 2, 0.05],
@@ -235,6 +257,12 @@ export const bounds = {
 } as const
 export const preferenceKey = 'dsh.jarvis.visual.v1'
 const saved = [
+  'bootSequence',
+  'targeting',
+  'reticleSpeed',
+  'bootDuration',
+  'bootSound',
+  'radial',
   'keyProfile',
   'panelDuration',
   'journal',

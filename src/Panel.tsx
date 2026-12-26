@@ -1,3 +1,4 @@
+import { OrbitMenu } from './OrbitMenu'
 import { activeProfile, formatKey, problem, type KeyName } from './keyboard'
 import React, { useEffect, useRef, useState } from 'react'
 import { events } from './journal'
@@ -77,6 +78,12 @@ export function Panel(props: Props) {
   const active = !['idle', 'error'].includes(v.phase)
   const folded =
     !(quick && !r.web) && !active && v.phase !== 'error' && (s.collapsed || (narrow && !expanded))
+  const [wheel, showWheel] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const opened = s.radial && wheel && !active && !folded && !quick
+  useEffect(() => {
+    if (!opened) showWheel(false)
+  }, [opened])
   const pct = scanPercent(s, time.getTime())
   useEffect(() => {
     const resize = () => setNarrow(innerWidth < 1120)
@@ -176,6 +183,34 @@ export function Panel(props: Props) {
             <div className="jv-body">
               <div className="jv-line">
                 <time>{display}</time>
+                {s.radial && (
+                  <button
+                    type="button"
+                    aria-label="环形菜单"
+                    title="环形菜单"
+                    ref={trigger}
+                    className="jv-dial"
+                    aria-expanded={opened}
+                    disabled={active}
+                    onClick={() => {
+                      if (quick) r.toggleQuick()
+                      showWheel(!opened)
+                    }}
+                  >
+                    <svg
+                      viewBox="0 0 26 26"
+                      fill="none"
+                      stroke="currentColor"
+                      width="23"
+                      height="23"
+                      aria-hidden="true"
+                    >
+                      <circle cx="13" cy="13" r="10" strokeDasharray="5 2.854" strokeWidth="2.3" />
+                      <circle cx="13" cy="13" r="6.5" strokeDasharray="1 1.55" />
+                      <circle cx="13" cy="13" r="2.2" fill="currentColor" />
+                    </svg>
+                  </button>
+                )}
                 <span className="jv-status">
                   {r.web && status === 'offline'
                     ? s.pageAccess
@@ -184,30 +219,45 @@ export function Panel(props: Props) {
                     : labels[status]}
                 </span>
               </div>
-              <div className="jv-line jv-micro">
-                <span>SCAN　/　模拟</span>
-                <b>{String(pct).padStart(2, '0')} %</b>
-              </div>
-              <div className="jv-meter">
-                <div style={{ width: pct + '%' }} />
-              </div>
-              <Signal {...props} />
-              <div className="jv-line jv-micro">
-                <span>
-                  {v.wave === 'live'
-                    ? 'LIVE / 实时波形'
-                    : v.wave === 'simulated'
-                      ? 'SYNTH / 模拟波形'
-                      : 'AUDIO / 待机'}
-                </span>
-                <span>
-                  {s.cloudAsr || s.cloudTts
-                    ? 'CLOUD ALLOWED'
-                    : s.tts === 'bridge'
-                      ? 'VOICE BRIDGE'
-                      : 'LOCAL ONLY'}
-                </span>
-              </div>
+              {opened ? (
+                <OrbitMenu
+                  {...props}
+                  close={() => {
+                    showWheel(false)
+                    trigger.current?.focus({ preventScroll: true })
+                  }}
+                />
+              ) : (
+                <>
+                  <div className="jv-line jv-micro">
+                    <span>
+                      <i className="jv-spectrum" aria-hidden="true" />
+                      SCAN　/　模拟
+                    </span>
+                    <b>{String(pct).padStart(2, '0')} %</b>
+                  </div>
+                  <div className="jv-meter">
+                    <div style={{ width: pct + '%' }} />
+                  </div>
+                  <Signal {...props} />
+                  <div className="jv-line jv-micro">
+                    <span>
+                      {v.wave === 'live'
+                        ? 'LIVE / 实时波形'
+                        : v.wave === 'simulated'
+                          ? 'SYNTH / 模拟波形'
+                          : 'AUDIO / 待机'}
+                    </span>
+                    <span>
+                      {s.cloudAsr || s.cloudTts || s.remoteAsr || s.tts === 'remote'
+                        ? 'CLOUD ALLOWED'
+                        : s.tts === 'bridge'
+                          ? 'VOICE BRIDGE'
+                          : 'LOCAL ONLY'}
+                    </span>
+                  </div>
+                </>
+              )}
               {props.state.alert && (
                 <div role="status" className="jv-advice">
                   {props.state.alert}
@@ -232,6 +282,7 @@ export function Panel(props: Props) {
                           if (r.snapshot().voice === v) void r.voice.confirm()
                         }),
                       )}
+                    {v.recording && action('ok', '结束并转写', () => r.voice.finishRecording())}
                     {action('stop', '停止或取消', r.stop)}
                   </>
                 ) : s.voice ? (

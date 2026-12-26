@@ -1,8 +1,10 @@
 import React, { useLayoutEffect, useRef, useState } from 'react'
 import type { Settings } from '../settings'
 import { FrameBudget, Motion } from './animation'
-import { drawMotion, drawPlate, type Trace, type View } from './plate'
+import { drawMotion, drawPlate, type View } from './plate'
+import type { Track } from './signals'
 import { showMeter } from './instrument'
+import { Sequence } from './sequence'
 import { createReactor, type Reactor } from './reactor'
 
 interface Props {
@@ -38,7 +40,7 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
   let light = floating && !!initial.light
   let base: CanvasRenderingContext2D | null = null
   let fx: CanvasRenderingContext2D | null = null
-  let traces: Trace[] = []
+  let traces: Track[] = []
   let view: View = { w: 0, h: 0, side: 0, cx: 0, cy: 0, floating, light }
   // Only measure our own CSS anchor, never inspect conversation text or file names.
   const zone = floating ? null : host.parentElement?.querySelector('[data-jv-zone]')
@@ -50,6 +52,8 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
   let pending: number | undefined
   let timer: number | undefined
   const clock = new Motion()
+  const sequence = new Sequence()
+  if (settings.bootSequence) sequence.start()
   let scanStart = -Infinity
   let dirty = true
   let layout = true
@@ -90,6 +94,7 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
     window.removeEventListener('resize', resize)
     window.removeEventListener('blur', blur)
     window.removeEventListener('focus', focus)
+    window.removeEventListener('pointerdown', select, true)
     for (const event of activityEvents) window.removeEventListener(event, activity, true)
     document.removeEventListener('visibilitychange', visibility)
     reduced.removeEventListener('change', motion)
@@ -140,7 +145,8 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
     const w = host.clientWidth
     const h = host.clientHeight
     const anchor = floating ? undefined : zone?.getBoundingClientRect()
-    let cx = w / 2,
+    let stageWidth = w,
+      cx = w / 2,
       cy = h / 2,
       side = Math.min(h * 0.68, w * 0.65)
     // Bounding rectangles include CSS zoom while canvas coordinates do not.
@@ -152,10 +158,11 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
           sy = h / stage.height
         cx = (anchor.left - stage.left + anchor.width / 2) * sx
         cy = (anchor.top - stage.top + anchor.height / 2) * sy
-        side = Math.min(anchor.height * sy * 0.87, anchor.width * sx * 0.65)
+        stageWidth = anchor.width * sx
+        side = Math.min(anchor.height * sy * 0.87, stageWidth * 0.65)
       }
     }
-    view = { w, h, side, cx, cy, floating, light }
+    view = { w, h, side, cx, cy, stageWidth, floating, light }
     if (!w || !h) return
     // A fixed supersampling ceiling and a CSS-area budget, no device queries.
     const scale = Math.min(1.5, Math.sqrt(3_300_000 / (w * h)), 4096 / Math.max(w, h))
@@ -220,7 +227,25 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
     }
   }
 
+  function select() {
+    if (
+      !focused ||
+      document.hidden ||
+      reduced.matches ||
+      !settings.effects ||
+      !settings.motion ||
+      !settings.click ||
+      !settings.targeting ||
+      !settings.reactor
+    )
+      return
+    sequence.target()
+    cancel()
+    schedule()
+  }
+
   function suspend() {
+    sequence.finish()
     cancel()
     budget.pause()
     scanStart = -Infinity
@@ -260,16 +285,25 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
       const animate = focused && settings.effects && settings.motion && !reduced.matches
       const elapsed = budget.tick(now, settings, dirty)
       if (elapsed !== null) {
-        if (animate) clock.advance(elapsed, settings, streaming, budget.quality)
-        else scanStart = -Infinity
-        if (renderer && (dirty || settings.spin > 0 || (settings.pulse && settings.ripple))) {
+        const transitioning = sequence.active
+        if (animate) {
+          clock.advance(elapsed, settings, streaming, budget.quality)
+          sequence.step(elapsed, settings)
+        } else {
+          sequence.finish()
+          scanStart = -Infinity
+        }
+        if (
+          renderer &&
+          (dirty || transitioning || settings.spin > 0 || (settings.pulse && settings.ripple))
+        ) {
           try {
             // Resize once per ceiling change, never for each transition frame.
             if (quality !== budget.quality) {
               quality = budget.quality
               renderer.resize(view.side, renderScale * Math.sqrt(quality))
             }
-            renderer.draw(clock, settings, light)
+            renderer.draw(clock, settings, light, sequence)
           } catch {
             degrade()
           }
@@ -287,13 +321,16 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
             clock,
             ((clock.time - scanStart) * settings.scanSpeed) / 0.95,
             fallback,
+            sequence,
           )
         }
         painted = true
       }
       const moving =
+        sequence.active ||
         ((renderer || fallback) &&
           (settings.spin ||
+            (settings.targeting && settings.reticleSpeed) ||
             showMeter(view, settings) ||
             (((!floating && settings.glow) || settings.ripple) && settings.pulse))) ||
         settings.scanlines ||
@@ -317,6 +354,7 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
   window.addEventListener('resize', resize)
   window.addEventListener('blur', blur)
   window.addEventListener('focus', focus)
+  window.addEventListener('pointerdown', select, { capture: true, passive: true })
   for (const event of activityEvents)
     window.addEventListener(event, activity, { capture: true, passive: true })
   document.addEventListener('visibilitychange', visibility)
@@ -331,6 +369,16 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
       settings = next.settings
       onFailure = next.onFailure
       onDegrade = next.onDegrade
+      if (
+        !old.bootSequence &&
+        settings.bootSequence &&
+        settings.effects &&
+        settings.motion &&
+        focused &&
+        !document.hidden &&
+        !reduced.matches
+      )
+        sequence.start()
       const hadCore = old.effects && old.reactor
       const hasCore = settings.effects && settings.reactor
       if (hadCore && !hasCore) {
@@ -345,7 +393,10 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
       streaming = !!next.streaming
       const trigger = scan !== next.scan
       if ((trigger || changedPhase) && focused && !document.hidden && settings.effects) {
-        if (trigger) scanStart = clock.time
+        if (trigger) {
+          scanStart = clock.time
+          if (settings.targeting && settings.reactor) sequence.target()
+        }
         activity()
         cancel()
         schedule()

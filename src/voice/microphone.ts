@@ -1,5 +1,14 @@
 import { AudioGraph } from './audio'
 
+export function hasMicrophoneApi(): boolean {
+  try {
+    return window.isSecureContext === true && typeof navigator.mediaDevices?.getUserMedia === 'function'
+  } catch {
+    // Some hosts deny access to the API itself before a permission request.
+    return false
+  }
+}
+
 export function permissionDenied(error: unknown): boolean {
   if (!error || typeof error !== 'object' || !('name' in error)) return false
   return ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(String(error.name))
@@ -194,6 +203,10 @@ export class VoiceActivity {
   private readonly silence: number
   private frames = 0
   private lastSound?: number
+
+  get started(): boolean {
+    return this.lastSound !== undefined
+  }
 
   constructor(threshold: number, silence: number) {
     this.threshold = rmsLimit(threshold)

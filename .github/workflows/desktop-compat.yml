@@ -39,6 +39,10 @@ jobs:
         run: npm run check
       - name: Check local WAV generation with mock engines
         run: python -I -B tests/voice_pack_test.py -v
+      - name: Verify the loopback service and Windows speech adapters
+        run: |
+          python -I -B tests/local_voice_test.py -v
+          python -I -B tests/windows_voice_test.py -v
       - name: Install Chromium and its headless shell for this Playwright version
         run: node node_modules/playwright-core/cli.js install chromium
       - name: Check Windows and macOS interactions with local fixtures
@@ -51,3 +55,7 @@ jobs:
         run: npm run test:visual
       - name: Load the unpacked extension in Chromium and verify both chat fixtures
         run: node tests/extension.mjs
+      - name: Verify the packaged userscript with isolated chat fixtures
+        run: node tests/userscript.mjs
+      - name: Verify no-Web-Speech recording and playback in the DSH fixture
+        run: node tests/speech.mjs
