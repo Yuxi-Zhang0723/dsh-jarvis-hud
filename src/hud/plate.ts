@@ -1,4 +1,6 @@
 import type { Settings } from '../settings'
+import type { Motion } from './animation'
+import { depthRings, pageEdges, sweep, polyline as stroke } from './optics'
 
 type Surface = CanvasRenderingContext2D
 type XY = readonly [number, number]
@@ -13,14 +15,8 @@ export interface View {
   side: number
   cx: number
   cy: number
-}
-
-function stroke(ctx: Surface, pts: Trace, colour: string, width = 1) {
-  ctx.strokeStyle = colour
-  ctx.lineWidth = width
-  ctx.beginPath()
-  for (const [x, y] of pts) ctx.lineTo(x, y)
-  ctx.stroke()
+  floating: boolean
+  light: boolean
 }
 
 function wash(ctx: Surface, radius: number, colour: string, opacity: number) {
@@ -215,11 +211,29 @@ export function drawPlate(ctx: Surface, view: View, settings: Settings) {
   const liveCore = settings.effects && settings.reactor
   const intensity = settings.effects && settings.glow ? settings.intensity : 0
   ctx.save()
+  if (view.floating) {
+    // Only edge strokes belong on this layer. Never tint the page underneath.
+    ctx.clearRect(0, 0, w, h)
+    ctx.translate(view.cx, view.cy)
+    const traces = settings.grid ? pageEdges(ctx, view) : []
+    ctx.restore()
+    return traces
+  }
   ctx.fillStyle = '#030711'
   ctx.fillRect(0, 0, w, h)
   ctx.translate(view.cx, view.cy)
   wash(ctx, side * 1.06, '#003761', 0.37)
   if (intensity > 0) {
+    if (settings.depth && liveCore) {
+      ctx.save()
+      // Cool rear halo and an offset, slightly warmer reflection on the near rim.
+      ctx.scale(1.13, 0.72)
+      ctx.translate(-side * 0.26, -side * 0.32)
+      wash(ctx, side * 0.54, '#0188ca', intensity * settings.depth * 0.14)
+      ctx.translate(side * 0.56, side * 0.64)
+      wash(ctx, side * 0.33, '#ec8228', intensity * settings.depth * 0.065)
+      ctx.restore()
+    }
     wash(ctx, side * 0.77, '#006498', intensity * 0.2)
     if (liveCore) {
       wash(ctx, side * 0.42, '#00b4ea', intensity * 0.18)
@@ -238,11 +252,12 @@ export function drawPlate(ctx: Surface, view: View, settings: Settings) {
   return traces
 }
 
-const specks = Array.from({ length: 120 }, (_, i) => ({
+const specks = Array.from({ length: 204 }, (_, i) => ({
   x: noise(i),
   y: noise(i + 180),
   speed: noise(i + 390),
   size: noise(i + 530),
+  z: noise(i + 810) - 0.5,
 }))
 
 export function drawMotion(
@@ -250,57 +265,107 @@ export function drawMotion(
   view: View,
   settings: Settings,
   traces: Trace[],
-  time: number,
+  clock: Motion,
   scan: number,
 ) {
-  const { w, h } = view
+  const { time, boost } = clock
+  const { w, h, floating, light } = view
   ctx.clearRect(0, 0, w, h)
   ctx.save()
   ctx.translate(view.cx, view.cy)
-  if (settings.glow && settings.reactor && settings.intensity) {
-    const pulse = (0.55 + 0.42 * Math.sin(time * settings.pulse * 1.35)) * settings.intensity
+  if (!floating && settings.reactor) depthRings(ctx, view, settings, clock)
+  if (!floating && settings.glow && settings.reactor && settings.intensity) {
+    const pulse = (0.55 + 0.42 * Math.sin(clock.pulse * 1.35) + boost * 0.12) * settings.intensity
     ctx.globalCompositeOperation = 'lighter'
-    wash(ctx, view.side * 0.145, '#42e7ff', pulse * 0.17)
+    wash(ctx, view.side * (0.145 + 0.005 * clock.disturbance(settings.ripple)), '#42e7ff', pulse * 0.22)
+    if (settings.ripple && settings.pulse) {
+      const travel = (clock.pulse * 0.35) % 1
+      ctx.beginPath()
+      ctx.strokeStyle = '#91fbff'
+      ctx.globalAlpha = 0.15 * settings.ripple * Math.sin(Math.PI * travel) * settings.intensity
+      ctx.arc(0, 0, (0.065 + travel * 0.2) * view.side, 0, tau)
+      ctx.stroke()
+      ctx.globalAlpha = 1
+    }
     ctx.globalCompositeOperation = 'source-over'
   }
   if (settings.particles) {
-    const tick = time * settings.drift
-    ctx.fillStyle = '#92eaff'
-    for (const [i, p] of specks.entries()) {
-      if (i >= settings.density) break
-      const x = p.x * w - view.cx + Math.sin(tick * 0.2 + i) * 12
-      const y = (1 - ((p.y + (tick * (4 + 11 * p.speed)) / h) % 1)) * h - view.cy
-      const r = 0.48 + p.size * 0.88
-      ctx.globalAlpha = 0.38 + Math.sin(tick * p.speed * 2 + i) * 0.23
+    const count = clock.density(settings.density)
+    const tick = clock.drift
+    ctx.fillStyle = light ? '#005975' : '#92eaff'
+    for (let i = 0; i < count; i++) {
+      const p = specks[i]!
+      const z = 1 + settings.depth * p.z * 0.65
+      const speed = (4 + 11 * p.speed) * z
+      const sway = Math.sin(tick * 0.2 + i) * 12 * z
+      // In transparent mode even the nearest specks stay outside the reading column.
+      const x = floating
+        ? (i % 2 ? 1 : -1) * (w / 2 - 6 - p.x * Math.min(68, w * 0.085) - sway * 0.18)
+        : p.x * w - view.cx + sway
+      const y = (1 - ((p.y + (tick * speed) / h) % 1)) * h - view.cy
+      const r = (0.48 + p.size * 0.88) * z
+      const luminance = (0.38 + Math.sin(tick * p.speed * 2 + i) * 0.23) * (floating ? 0.52 : 1)
+      ctx.globalAlpha = luminance
       ctx.beginPath()
       ctx.arc(x, y, r, 0, tau)
       ctx.fill()
       if (settings.glow) {
         ctx.globalAlpha *= 0.14 * settings.intensity
         ctx.beginPath()
-        ctx.arc(x, y, r * 2.65, 0, tau)
+        ctx.arc(x, y, r * (2.65 + Math.abs(1 - z) * 2.2), 0, tau)
         ctx.fill()
+        if (settings.drift && p.speed > 0.65 && z > 1) {
+          const length = speed * (0.27 + boost * 0.18)
+          stroke(
+            ctx,
+            [
+              [x, y],
+              [x - 0.7 * Math.cos(tick * 0.2 + i), y + length],
+            ],
+            light ? '#005975' : cyan,
+            1.2,
+          )
+        }
       }
     }
     ctx.globalAlpha = 1
   }
   for (const [i, trace] of traces.entries()) {
-    const phase = (time * settings.flow * 0.22 + noise(i) * 5) % 5
+    const phase = (clock.flow * 0.27 + noise(i) * 5) % 5
     if (phase >= 3) continue
-    const start = trace[Math.floor(phase)]!
-    const end = trace[Math.floor(phase) + 1]!
+    const segment = Math.floor(phase)
+    const start = trace[segment]!,
+      end = trace[segment + 1]!
     const t = phase % 1
     const project = (u: number): XY => [
       start[0] + (end[0] - start[0]) * u,
       start[1] + (end[1] - start[1]) * u,
     ]
-    ctx.globalAlpha = Math.sin((phase * Math.PI) / 3) * 0.72
-    stroke(ctx, [project(Math.max(0, t - 0.16)), project(t)], i % 7 ? cyan : warm, 1.1)
+    const head = project(t)
+    const colour = i % 7 ? (light ? '#00688c' : cyan) : light ? '#b5570c' : warm
+    const alpha = Math.sin((phase * Math.PI) / 3) * (floating ? 0.5 : 0.78)
+    if (settings.glow) {
+      ctx.globalAlpha = alpha * 0.12 * settings.intensity
+      stroke(ctx, [project(Math.max(0, t - 0.2)), head], colour, 3.2)
+    }
+    ctx.globalAlpha = alpha
+    stroke(ctx, [project(Math.max(0, t - 0.12)), head], colour, 1.1)
+    ctx.fillStyle = light ? colour : '#d8ffff'
+    ctx.fillRect(head[0] - 1, head[1] - 1, 2, 2)
+    if (t > 0.26) {
+      ctx.globalAlpha *= 0.55
+      stroke(ctx, [project(t - 0.26), project(t - 0.21)], colour, 0.8)
+    }
   }
-  ctx.globalAlpha = 1
   ctx.restore()
   // A compact, wholly synthetic signal strip. Omit it in tight or active reading layouts.
-  if (settings.simulatedMeters && settings.reactor && view.cy < h * 0.45 && w - view.cx > view.side * 0.55 + 254) {
+  if (
+    !floating &&
+    settings.simulatedMeters &&
+    settings.reactor &&
+    view.cy < h * 0.45 &&
+    w - view.cx > view.side * 0.55 + 254
+  ) {
     const x = Math.round(2 * view.cx - w + 40),
       y = Math.round(view.cy - 45)
     ctx.save()
@@ -350,17 +415,5 @@ export function drawMotion(
     )
     ctx.restore()
   }
-  const flash = scan >= 0 && scan <= 1
-  if (settings.scanlines || flash) {
-    const fraction = flash ? scan : ((time * settings.scanSpeed) / 8) % 1
-    const trail = flash ? 0.19 * h : 0.07 * h
-    const y = fraction * (h + trail)
-    const beam = ctx.createLinearGradient(0, y - trail, 0, y)
-    beam.addColorStop(0, '#00e8ff00')
-    beam.addColorStop(1, flash ? '#00e8ff35' : '#00e8ff0a')
-    ctx.fillStyle = beam
-    ctx.fillRect(0, y - trail, w, trail)
-    ctx.fillStyle = flash ? '#b8ffffbc' : '#76f7ff2e'
-    ctx.fillRect(0, y, w, flash ? 1.55 : 0.85)
-  }
+  sweep(ctx, view, settings, time, scan)
 }

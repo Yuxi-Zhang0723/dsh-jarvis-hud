@@ -17,11 +17,12 @@ interface Snapshot {
   awaitingFirstTurn?: boolean
 }
 interface Entry {
+  type?: 'event' | 'transient'
   event: { type: string; data: unknown; surfaceOp?: string }
 }
 type Change =
   | { kind: 'append'; entries: readonly Entry[] }
-  | { kind: 'settle-assistant'; entry?: Entry }
+  | { kind: 'settle-assistant'; attemptId?: string; entry?: Entry }
   | { kind: 'replace' | 'prepend' }
 interface Binding {
   sessionId: string
@@ -48,6 +49,11 @@ interface Hooks {
   status(status: SessionStatus): void
   scan(): void
   canRead(): boolean
+  canStream?(): boolean
+  beginStream?(): void
+  stream?(delta: string): void
+  finish?(fullText: string): void
+  cancelStream?(): void
   read(text: string): void
   onSwitch(): void
   blocked?(id: string): boolean
@@ -59,6 +65,14 @@ interface Candidate {
   main(): boolean
   release: Stop
 }
+const observed = new Set([
+  'turn/start',
+  'step/start',
+  'assistant/live-chunk',
+  'assistant/message',
+  'assistant/attempt',
+  'turn/end',
+])
 const noop = () => {}
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -72,7 +86,7 @@ function replyText(data: unknown): string {
   if (!record(message) || message.role !== 'assistant' || !Array.isArray(message.content)) return ''
   const parts: string[] = []
   for (const block of message.content) {
-    if (!record(block) || block.type === 'tool-call') return ''
+    if (!record(block) || (typeof block.type === 'string' && block.type.startsWith('tool-'))) return ''
     if (block.type === 'text' && typeof block.text === 'string') parts.push(block.text)
   }
   return parts.join('\n').trim()
@@ -84,6 +98,7 @@ export function createSession(ctx: SessionContext, hooks: Hooks) {
   let release: Stop = noop
   let pending: AbortController | undefined
   let disposed = false
+  let checkAccess: (cancel?: boolean) => void = noop
 
   function valid(c: Candidate): boolean {
     return !disposed && active === c && c.main() && ctx.sessions.binding(c.id) === c.binding
@@ -99,14 +114,46 @@ export function createSession(ctx: SessionContext, hooks: Hooks) {
     let revision = eventSource.getSnapshot().revision
     let online = open(c)
     let turn: number | undefined
+    let step: number | undefined
+    let attempt: string | undefined
     let streaming = false
-    // Do not extend the lifetime of a host event or retain any reply string.
+    let eligible = false
+    let live = false
+    let speaking = false
+    let draining = false
+    let abandoned = false
+    // Only the host retains the text. Never hold a transcript or a history page.
     let final: WeakRef<object> | undefined
+
+    function abandon() {
+      abandoned = true
+      final = undefined
+      if (!speaking && !draining) return
+      speaking = draining = false
+      hooks.cancelStream?.()
+    }
+    function nextStep(id?: number) {
+      abandon()
+      step = id
+      attempt = undefined
+      abandoned = false
+    }
     function reset() {
       turn = undefined
-      streaming = false
-      final = undefined
+      streaming = eligible = live = false
+      nextStep()
     }
+    // Grants are latched once, at turn/start. Later changes can only revoke.
+    // A reader joining a running turn must wait for the next turn.
+    function check(cancel = false) {
+      if (draining && (cancel || !hooks.canRead() || !hooks.canStream?.())) abandon()
+      if (!eligible) return
+      if (cancel || !hooks.canRead() || (live && !hooks.canStream?.())) {
+        eligible = live = false
+        abandon()
+      }
+    }
+    checkAccess = check
     function status() {
       if (active !== c) return
       const available = open(c)
@@ -121,39 +168,107 @@ export function createSession(ctx: SessionContext, hooks: Hooks) {
         hooks.status('offline')
         return
       }
+      check()
       const s = session.getSnapshot()
       hooks.status(
         streaming ? 'streaming' : s.running || s.awaitingFirstTurn || turn !== undefined ? 'busy' : 'idle',
       )
     }
-    function accept({ event }: Entry) {
-      const { type, data } = event
+    function delta(data: Record<string, unknown>) {
+      if (!live || typeof data.attemptId !== 'string' || !data.attemptId || typeof data.step !== 'number')
+        return
+      if (step !== undefined && step !== data.step) return
+      if (attempt !== undefined && attempt !== data.attemptId) nextStep(data.step)
+      if (abandoned || final) return
+      step = data.step
+      attempt = data.attemptId
+      const chunk = data.chunk
+      if (!record(chunk)) return
+      // A block-end may contain a complete reasoning trace, tool payload or
+      // duplicate text. Never expand it, including the host's compact stream.
+      if (
+        chunk.type === 'tool-call-delta' ||
+        (chunk.type === 'block-start' && chunk.blockType === 'tool-call')
+      ) {
+        abandon()
+        return
+      }
+      if (chunk.type === 'finish' && (!record(chunk.reason) || chunk.reason.kind !== 'stop')) {
+        abandon()
+        return
+      }
+      if (chunk.type !== 'text-delta') return
+      const text = chunk.text
+      if (typeof text !== 'string' || !text) return
+      if (!speaking) {
+        speaking = true
+        hooks.beginStream?.()
+      }
+      if (speaking) hooks.stream?.(text)
+    }
+    function accept(entry: Entry) {
+      const { event } = entry
+      const { type } = event
+      if (!observed.has(type)) return
+      const data = event.data
       if (!record(data) || typeof data.turn !== 'number') return
       if (type === 'turn/start') {
         reset()
         turn = data.turn
+        eligible = hooks.canRead()
+        live =
+          eligible && !!hooks.stream && !!hooks.finish && !!hooks.cancelStream && hooks.canStream?.() === true
         status()
+        return
+      }
+      if (turn !== data.turn) return
+      check()
+      if (type === 'step/start') {
+        nextStep(typeof data.step === 'number' ? data.step : undefined)
+      } else if (type === 'assistant/attempt') {
+        // A retry can produce a normal durable answer without any live frames.
+        nextStep(step)
       } else if (type === 'assistant/live-chunk' || type === 'assistant/message') {
-        if (turn !== data.turn) {
-          reset()
-          turn = data.turn
-        }
         if (!streaming) {
           streaming = true
           status()
           hooks.scan()
         }
-        if (type === 'assistant/message') {
-          final = event.surfaceOp === 'append' && hooks.canRead() ? new WeakRef(data) : undefined
+        if (!eligible) return
+        if (type === 'assistant/live-chunk') {
+          if (entry.type === 'transient') delta(data)
+          return
         }
-      } else if (type === 'turn/end' && data.turn === turn) {
-        const candidate = final
+        if (
+          abandoned ||
+          event.surfaceOp !== 'append' ||
+          data.interrupted === true ||
+          (step !== undefined && data.step !== step)
+        ) {
+          abandon()
+          return
+        }
+        final = new WeakRef(data)
+      } else if (type === 'turn/end') {
+        const text =
+          eligible && final && record(data.reason) && data.reason.kind === 'completed'
+            ? replyText(final.deref())
+            : ''
+        const streamed = speaking
+        if (text) speaking = false
         reset()
         status()
-        if (candidate && record(data.reason) && data.reason.kind === 'completed' && hooks.canRead()) {
-          const text = replyText(candidate.deref())
-          if (text) hooks.read(text)
+        if (!text) return
+        if (!open(c) || !hooks.canRead() || (streamed && !hooks.canStream?.())) {
+          if (streamed) hooks.cancelStream?.()
+          return
         }
+        if (streamed) {
+          // Sentence playback can outlive turn/end. Stop the old queue at the
+          // next turn even when no new visible tokens have arrived yet.
+          draining = true
+          hooks.finish?.(text)
+        } else hooks.read(text)
       }
     }
     const offEvents = eventSource.subscribe(() => {
@@ -163,6 +278,7 @@ export function createSession(ctx: SessionContext, hooks: Hooks) {
       }
       const next = eventSource.getSnapshot()
       if (next.revision <= revision) return
+      if (next.revision !== revision + 1) reset()
       revision = next.revision
       const { change } = next
       // Baselines and older pages must never trigger read-aloud.
@@ -171,11 +287,18 @@ export function createSession(ctx: SessionContext, hooks: Hooks) {
         status()
       }
       if (change.kind === 'append') for (const entry of change.entries) accept(entry)
-      if (change.kind === 'settle-assistant' && change.entry) accept(change.entry)
+      if (change.kind === 'settle-assistant') {
+        if (change.attemptId && attempt && change.attemptId !== attempt) return
+        if (change.entry) accept(change.entry)
+        // DSH also retires successful transient rows after step/end. A durable
+        // message is then already pending; only a missing settlement is a loss.
+        else if (!final && attempt) abandon()
+      }
     })
     const offSession = session.subscribe(status)
     status()
     return () => {
+      checkAccess = noop
       offEvents()
       offSession()
       reset()
@@ -244,5 +367,14 @@ export function createSession(ctx: SessionContext, hooks: Hooks) {
     candidates.clear()
     choose()
   }
-  return { bind, send, dispose }
+  function activeId(): string | undefined {
+    const c = active
+    try {
+      return c?.canPrompt && open(c) && !pending && !hooks.blocked?.(c.id) ? c.id : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  return { bind, send, dispose, activeId, syncAccess: (cancel?: boolean) => checkAccess(cancel) }
 }

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useSafetyLayout } from './layout'
-import { useConsent } from './consent'
+import { Notice, useConsent } from './consent'
 import type { Runtime } from './runtime'
-import { cinema, performanceMode } from './settings'
+import { cinema, ultra, performanceMode } from './settings'
 export type Props = { runtime: Runtime; state: ReturnType<Runtime['snapshot']> }
 const labels = { offline: '未连接会话', idle: '等待输入', busy: '处理中', streaming: '正在回复' }
 const paths = {
@@ -92,12 +92,29 @@ export function Panel(props: Props) {
       <Glyph name={icon} />
     </button>
   )
-  const message = v.phase === 'confirm' ? '核对后发送到当前会话' : s.voice ? v.message : '语音未启用'
+  const message =
+    v.phase === 'confirm'
+      ? v.reviewAction
+        ? '核对后执行界面操作'
+        : r.web
+          ? '核对后填入网页'
+          : '核对后发送到当前会话'
+      : s.voice
+        ? (!active && props.state.notice) || v.message
+        : '语音未启用'
+  const pending = props.state.pending
   return (
     <>
+      {pending && (
+        <Notice
+          item={{ risk: pending.kind, accept: () => r.resolveCommand(pending, true) }}
+          close={() => r.resolveCommand(pending, false)}
+        />
+      )}
       {v.phase === 'confirm' && consent.dialog}
       <aside
         data-jv-panel="console"
+        data-ghost={(s.ghost && !active) || undefined}
         className={'jv jv-panel' + (folded ? ' jv-mini' : '')}
         aria-label="J.A.R.V.I.S. 状态"
       >
@@ -122,7 +139,13 @@ export function Panel(props: Props) {
             <div className="jv-body">
               <div className="jv-line">
                 <time>{display}</time>
-                <span className="jv-status">{labels[status]}</span>
+                <span className="jv-status">
+                  {r.web && status === 'offline'
+                    ? s.pageAccess
+                      ? '等候新消息'
+                      : '仅叠加显示'
+                    : labels[status]}
+                </span>
               </div>
               <div className="jv-line jv-micro">
                 <span>SCAN / 模拟</span>
@@ -147,12 +170,18 @@ export function Panel(props: Props) {
                 {active ? (
                   <>
                     {v.phase === 'confirm' &&
-                      action('ok', '确认发送', () =>
-                        consent.ask('send', () => {
+                      v.reviewAction &&
+                      action('ok', '确认操作', () => {
+                        if (r.snapshot().voice === v) void r.voice.confirm()
+                      })}
+                    {v.phase === 'confirm' &&
+                      !v.reviewAction &&
+                      action('ok', r.web ? '核对并填入' : '确认发送', () =>
+                        consent.ask(r.web ? 'fill' : 'send', () => {
                           if (r.snapshot().voice === v) void r.voice.confirm()
                         }),
                       )}
-                    {action('stop', '停止或取消', r.voice.stop)}
+                    {action('stop', '停止或取消', r.stop)}
                   </>
                 ) : s.voice ? (
                   <>
@@ -166,10 +195,11 @@ export function Panel(props: Props) {
                 )}
               </div>
               {v.phase === 'confirm' && <div className="jv-draft">{v.draft}</div>}
-              {quick && (
+              {quick && !r.web && (
                 <div className="jv-quick">
                   <div className="jv-line">
                     <button onClick={() => r.patch(cinema)}>电影</button>
+                    <button onClick={() => r.patch(ultra)}>超感</button>
                     <button onClick={() => r.patch(performanceMode)}>性能</button>
                     <button onClick={() => r.patch({ hud: !s.hud })}>{s.hud ? '关' : '开'}背景</button>
                   </div>
@@ -205,7 +235,12 @@ function Instruments({ runtime: r, state: { settings: s } }: Props) {
     return i * 4 + ',' + (21 + 10 * Math.sin(angle) + 3 * Math.cos(3 * angle)).toFixed(1)
   }).join(' ')
   return (
-    <aside className="jv jv-panel jv-instruments" data-jv-panel="instruments" aria-label="反应堆模拟仪表">
+    <aside
+      data-ghost={s.ghost || undefined}
+      className="jv jv-panel jv-instruments"
+      data-jv-panel="instruments"
+      aria-label="反应堆模拟仪表"
+    >
       <header>
         <div className="jv-grip" title="拖动面板，双击复位">
           <Glyph name="core" />
@@ -244,7 +279,7 @@ function Instruments({ runtime: r, state: { settings: s } }: Props) {
 }
 export function Panels(props: Props) {
   const { settings: s, layoutRevision } = props.state
-  const root = useSafetyLayout(props.runtime, s.enabled, layoutRevision)
+  const root = useSafetyLayout(props.runtime, s.enabled, layoutRevision, s.grouped)
   return (
     <div ref={root} data-jv-panels="">
       {s.panel && <Panel {...props} />}

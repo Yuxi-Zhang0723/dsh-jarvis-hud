@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FrameBudget } from '../src/hud/animation.ts'
+import { FrameBudget, Motion } from '../src/hud/animation.ts'
 
 const auto = { fps: 60, adaptive: true } as const
 
@@ -74,4 +74,43 @@ test('forced one-off repaints do not count as sustained frame pressure', () => {
   const limit = { fps: 30, adaptive: true } as const
   for (let i = 0; i < 50; i++) budget.tick(120 * i, limit, true)
   assert.equal(budget.fps, 30)
+})
+
+const speeds = { speed: 1, spin: 1, drift: 1, flow: 1, pulse: 1, streamBoost: 1 }
+
+test('streaming ramps continuously without moving a frozen frame or changing user preferences', () => {
+  const clock = new Motion()
+  clock.advance(1, speeds, false)
+  const before = { ...clock }
+  clock.advance(0, speeds, true)
+  assert.deepEqual({ ...clock }, before)
+  clock.advance(1, speeds, true)
+  assert.ok(clock.flow > 2.5)
+  assert.ok(clock.density(54) > 54)
+  assert.equal(clock.density(0), 0)
+  assert.equal(clock.disturbance(0), 0)
+  const during = clock.flow
+  clock.advance(3, speeds, false)
+  assert.ok(clock.flow >= during + 3)
+  assert.equal(clock.density(54), 54)
+  assert.equal(speeds.flow, 1)
+})
+
+test('the same response produces the same phases at different frame rates', () => {
+  const at = (fps: number) => {
+    const clock = new Motion()
+    for (let n = 0; n < 2 * fps; n++) clock.advance(1 / fps, speeds, n < fps)
+    return clock
+  }
+  const fast = at(60)
+  const slow = at(12)
+  for (const key of ['time', 'spin', 'pulse', 'drift', 'flow', 'boost'] as const) {
+    assert.ok(Math.abs(fast[key] - slow[key]) < 1e-10, key)
+  }
+  const idle = new Motion()
+  idle.advance(3, { ...speeds, streamBoost: 0 }, true)
+  assert.equal(idle.density(120), 120)
+  assert.equal(idle.flow, 3)
+  idle.advance(4, { ...speeds, streamBoost: 2 }, true)
+  assert.equal(idle.density(120), 204)
 })

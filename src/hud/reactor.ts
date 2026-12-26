@@ -158,7 +158,7 @@ function plasma() {
 
 export interface Reactor {
   resize(side: number, scale: number): void
-  draw(time: number, intensity: number): void
+  draw(time: number, intensity: number, depth: number, ripple: number, light: boolean): void
   dispose(): void
 }
 
@@ -204,14 +204,24 @@ function assemble(renderer: WebGLRenderer): Reactor {
       const pixels = Math.min(1280, Math.max(1, Math.round(side * scale)))
       renderer.setSize(pixels, pixels, false)
     },
-    draw(time, intensity) {
+    draw(time, intensity, depth, ripple, light) {
+      // Physical offsets separate the rear race and the front crystal in
+      // perspective, without extra render passes or any screen-space blur.
+      outer.position.z = -7 * depth
+      inner.position.z = 4 * depth - 1.8 * ripple
+      crystal.position.z = 10 * depth + 3.2 * ripple
+      crystal.scale.setScalar(1 + 0.028 * ripple)
+      inner.scale.setScalar(1 - 0.004 * ripple)
+      outer.rotation.y = 0.025 * depth * Math.cos(time * 0.6)
+      inner.rotation.x = 0.018 * ripple
+      material.color.setHex(light ? 0x005972 : 0xffffff)
       body.rotation.x = 0.21 + 0.09 * Math.sin(time * 0.32)
       body.rotation.y = -0.17 + 0.11 * Math.sin(time * 0.25)
       fixed.rotation.z = time * 0.028
       outer.rotation.z = -time * 0.084
       inner.rotation.z = time * 0.17
       crystal.rotation.set(0.7, time * 0.29, 0.16)
-      material.opacity = Math.min(1, 0.46 + 0.38 * intensity)
+      material.opacity = Math.min(1, 0.46 + (0.38 + 0.028 * ripple) * intensity)
       renderer.render(scene, camera)
     },
     dispose() {

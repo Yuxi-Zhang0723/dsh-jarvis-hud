@@ -1,5 +1,18 @@
 /** Only presentation preferences may be restored without a fresh decision. */
 export interface Settings {
+  pageAccess: boolean
+  snap: number
+  grouped: boolean
+  ghost: boolean
+  depth: number
+  ripple: number
+  focusGlow: number
+  streamBoost: number
+  streamRead: boolean
+  listenAfterBreak: boolean
+  vad: boolean
+  vadThreshold: number
+  vadSilence: number
   enabled: boolean
   hud: boolean
   panel: boolean
@@ -49,6 +62,8 @@ export interface Settings {
 }
 export const permissionsOff = {
   systemVoice: '',
+  streamRead: false,
+  listenAfterBreak: false,
   voice: false,
   bargeIn: false,
   cloudAsr: false,
@@ -57,6 +72,10 @@ export const permissionsOff = {
   autoRead: false,
 }
 export const cinema = {
+  depth: 1,
+  ripple: 1,
+  focusGlow: 1,
+  streamBoost: 1,
   effects: true,
   grid: true,
   particles: true,
@@ -81,6 +100,20 @@ export const cinema = {
   speed: 1,
   fps: 60 as const,
 }
+export const ultra = {
+  ...cinema,
+  depth: 1.65,
+  ripple: 1.45,
+  focusGlow: 1.32,
+  streamBoost: 1.65,
+  spin: 1.24,
+  drift: 1.25,
+  flow: 1.55,
+  pulse: 1.14,
+  intensity: 1.18,
+  density: 95,
+  scanSpeed: 1.1,
+}
 export const performanceMode = {
   ...cinema,
   effects: false,
@@ -98,6 +131,13 @@ export const performanceMode = {
 export const defaults: Settings = {
   ...cinema,
   ...permissionsOff,
+  pageAccess: false,
+  snap: 14,
+  grouped: false,
+  ghost: false,
+  vad: true,
+  vadThreshold: 0.055,
+  vadSilence: 950,
   enabled: true,
   hud: true,
   panel: true,
@@ -116,6 +156,13 @@ export const defaults: Settings = {
   speakKey: 'Alt+Shift+J',
 }
 export const bounds = {
+  depth: [0, 2, 0.05],
+  ripple: [0, 2, 0.05],
+  focusGlow: [0, 2, 0.05],
+  streamBoost: [0, 2, 0.05],
+  snap: [0, 40, 1],
+  vadThreshold: [0.01, 0.2, 0.005],
+  vadSilence: [400, 2500, 50],
   wakeSensitivity: [0, 1, 0.01],
   spin: [0, 2, 0.05],
   drift: [0, 2, 0.05],
@@ -132,6 +179,16 @@ export const bounds = {
 } as const
 export const preferenceKey = 'dsh.jarvis.visual.v1'
 const saved = [
+  'snap',
+  'grouped',
+  'ghost',
+  'depth',
+  'ripple',
+  'focusGlow',
+  'streamBoost',
+  'vad',
+  'vadThreshold',
+  'vadSilence',
   'enabled',
   'hud',
   'adaptive',

@@ -1,5 +1,14 @@
 import React, { useLayoutEffect, useRef } from 'react'
-import { normalize, place, readLayout, saveLayout, type Box, type PanelId } from './placement'
+import {
+  normalize,
+  magnet,
+  groupSize,
+  place,
+  readLayout,
+  saveLayout,
+  type Box,
+  type PanelId,
+} from './placement'
 import type { Runtime } from './runtime'
 
 const dialogs =
@@ -9,7 +18,7 @@ export function modalVisible(except?: Element) {
   return [...document.querySelectorAll(dialogs)].some((node) => !except?.contains(node) && !!visibleBox(node))
 }
 const controls =
-  '[data-composer-card],[data-composer-seat] [contenteditable=true],input:not([type=hidden]),textarea,select,button,a[href],[role=button],[role=textbox],[role=menuitem],[data-approval]'
+  'iframe,[contenteditable]:not([contenteditable=false]),[data-composer-card],[data-composer-seat] [contenteditable=true],input:not([type=hidden]),textarea,select,button,a[href],[role=button],[role=textbox],[role=menuitem],[data-approval]'
 const view = () => ({ width: innerWidth, height: innerHeight })
 function visibleBox(node: Element): Box | undefined {
   const { x, y, width, height } = node.getBoundingClientRect()
@@ -19,12 +28,12 @@ function visibleBox(node: Element): Box | undefined {
 }
 
 /** One scheduler for both panels. Geometry changes are ephemeral; only a user drag persists. */
-export function useSafetyLayout(r: Runtime, active: boolean, revision: number) {
+export function useSafetyLayout(r: Runtime, active: boolean, revision: number, grouped: boolean) {
   const root = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!root.current || !active) return
     const parent = root.current
-    const positions = readLayout()
+    const positions = readLayout(r.storage)
     let frame = 0,
       timer = 0,
       last = 0
@@ -57,19 +66,35 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number) {
           bounds.observe(n)
           measured.add(n)
         }
-      const modal = modalVisible(parent)
+      const modal = modalVisible(parent) || (r.web && r.snapshot().quick)
       const obstacles: Box[] = []
       if (!modal)
         for (const n of document.querySelectorAll(controls)) {
-          if (n.closest('.jv') || n.matches('[aria-hidden=true]')) continue
+          if (!r.web && n.closest('.jv')) continue
           const rect = visibleBox(n)
           if (rect) obstacles.push(rect)
         }
+      const [primary, secondary] = panels
+      let stack: Box | undefined
+      if (!modal && grouped && primary && secondary) {
+        const size = groupSize(primary.getBoundingClientRect(), secondary.getBoundingClientRect())
+        stack = place('console', size, view(), obstacles, positions.console)
+      }
+      // A stack may split to protect the composer whenever vertical space runs out.
       // The voice console has precedence over auxiliary instruments.
       for (const panel of panels) {
         const id = panel.dataset.jvPanel as PanelId
-        const size = { width: panel.offsetWidth, height: panel.offsetHeight }
-        const box = modal ? undefined : place(id, size, view(), obstacles, positions[id])
+        const { width, height } = panel.getBoundingClientRect()
+        const size = { width, height }
+        const box = modal
+          ? undefined
+          : stack
+            ? {
+                ...size,
+                x: stack.x,
+                y: stack.y + (id === 'console' ? 0 : primary.getBoundingClientRect().height + 8),
+              }
+            : place(id, size, view(), obstacles, positions[id])
         panel.style.visibility = box ? 'visible' : 'hidden'
         panel.toggleAttribute('inert', !box)
         if (!box) {
@@ -77,10 +102,10 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number) {
           if (
             id === 'console' &&
             ['starting', 'listening', 'wake', 'confirm', 'speaking'].includes(r.snapshot().voice.phase) &&
-            (!document.querySelector('.jv-settings') ||
+            (!r.scope.querySelector('.jv-settings') ||
               !['starting', 'speaking'].includes(r.snapshot().voice.phase))
           )
-            r.voice.stop()
+            r.stop()
           continue
         }
         panel.style.left = box.x + 'px'
@@ -121,6 +146,7 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number) {
       attributes: true,
       attributeFilter: ['open', 'hidden', 'aria-expanded', 'aria-hidden', 'role'],
     })
+    if (r.web) changed.observe(parent, { childList: true })
     function grip(e: Event) {
       const g = e.target instanceof Element ? e.target.closest<HTMLElement>('.jv-grip') : null
       const panel = g?.closest<HTMLElement>('[data-jv-panel]')
@@ -129,10 +155,13 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number) {
     function start(e: PointerEvent) {
       const hit = grip(e)
       if (!hit || !e.isPrimary || e.button !== 0 || drag) return
-      const b = hit.panel.getBoundingClientRect()
+      const base = grouped
+        ? (parent.querySelector<HTMLElement>('[data-jv-panel=console]') ?? hit.panel)
+        : hit.panel
+      const b = base.getBoundingClientRect()
       hit.g.setPointerCapture(e.pointerId)
       drag = {
-        id: hit.id,
+        id: base.dataset.jvPanel as PanelId,
         pointer: e.pointerId,
         dx: e.clientX - b.x,
         dy: e.clientY - b.y,
@@ -145,17 +174,26 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number) {
       if (!wantsUpdate && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 3) return
       const panel = parent.querySelector<HTMLElement>('[data-jv-panel="' + drag.id + '"]')
       if (!panel) return
-      positions[drag.id] = normalize(
-        { x: e.clientX - drag.dx, y: e.clientY - drag.dy },
-        panel.getBoundingClientRect(),
-        view(),
+      const neighbour = parent.querySelector<HTMLElement>(
+        '[data-jv-panel]:not([data-jv-panel="' + drag.id + '"]):not([inert])',
       )
+      const peer = neighbour?.getBoundingClientRect()
+      const size =
+        grouped && peer ? groupSize(panel.getBoundingClientRect(), peer) : panel.getBoundingClientRect()
+      const pos = magnet(
+        { x: e.clientX - drag.dx, y: e.clientY - drag.dy },
+        size,
+        view(),
+        r.snapshot().settings.snap,
+        grouped ? undefined : peer,
+      )
+      positions[drag.id] = normalize(pos, size, view())
       wantsUpdate = true
       schedule(true)
     }
     function end(e: PointerEvent) {
       if (!drag || drag.pointer !== e.pointerId) return
-      if (wantsUpdate) saveLayout(positions)
+      if (wantsUpdate) saveLayout(positions, r.storage)
       wantsUpdate = false
       drag = undefined
     }
@@ -163,7 +201,11 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number) {
       const hit = grip(e)
       if (hit) {
         delete positions[hit.id]
-        saveLayout(positions)
+        if (grouped) {
+          delete positions.console
+          delete positions.instruments
+        }
+        saveLayout(positions, r.storage)
         schedule(true)
       }
     }
@@ -171,7 +213,7 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number) {
       schedule(true)
     }
     function scroll() {
-      schedule()
+      schedule(true)
     }
     const controller = new AbortController()
     const opts = { signal: controller.signal }
@@ -179,6 +221,13 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number) {
     parent.addEventListener('pointermove', move, opts)
     parent.addEventListener('lostpointercapture', end, opts)
     parent.addEventListener('dblclick', reset, opts)
+    const unsubscribe = r.subscribe(() => {
+      if (r.web && r.snapshot().quick !== previousQuick) {
+        previousQuick = r.snapshot().quick
+        schedule(true)
+      }
+    })
+    let previousQuick = r.snapshot().quick
     window.addEventListener('resize', soon, opts)
     window.addEventListener('scroll', scroll, { ...opts, capture: true, passive: true })
     window.addEventListener('focus', soon, opts)
@@ -206,12 +255,13 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number) {
     run()
     return () => {
       clearTimeout(settle)
+      unsubscribe()
       controller.abort()
       bounds.disconnect()
       changed.disconnect()
       cancelAnimationFrame(frame)
       clearTimeout(timer)
     }
-  }, [r, active, revision])
+  }, [r, active, revision, grouped])
   return root
 }

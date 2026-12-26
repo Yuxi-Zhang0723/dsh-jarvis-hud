@@ -423,3 +423,13 @@ body:has([data-jv-fx]) .jv-panel {
 .jv-settings [role='alert'] {
   color: #ffb467;
 }
+.jv-panel[data-ghost]:not(:hover):not(:focus-within) {
+  opacity: 0.33;
+}
+.jv-settings .jv-line {
+  flex-wrap: wrap;
+}
+.jv-settings .jv-slide output {
+  min-width: 4em;
+  text-align: right;
+}

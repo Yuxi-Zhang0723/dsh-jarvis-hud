@@ -1,11 +1,16 @@
 import React, { useLayoutEffect, useRef } from 'react'
 import type { Settings } from '../settings'
-import { FrameBudget } from './animation'
+import { FrameBudget, Motion } from './animation'
 import { drawMotion, drawPlate, type Trace, type View } from './plate'
 import { createReactor, type Reactor } from './reactor'
 
 interface Props {
   settings: Settings
+  /** Render atop an existing page without a backdrop or page queries. */
+  overlay?: boolean
+  light?: boolean
+  /** The renderer only receives a phase bit, never a message. */
+  streaming?: boolean
   /** Increment on a wake or a fresh assistant response. */
   scan: number
   onFailure: (message: string) => void
@@ -25,17 +30,20 @@ const activityEvents = ['pointerdown', 'pointermove', 'wheel', 'keydown'] as con
 
 function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanvasElement, initial: Props) {
   let { settings, scan, onFailure } = initial
+  let streaming = !!initial.streaming
+  let floating = !!initial.overlay
+  let light = floating && !!initial.light
   let base: CanvasRenderingContext2D | null = null
   let fx: CanvasRenderingContext2D | null = null
   let traces: Trace[] = []
-  let view: View = { w: 0, h: 0, side: 0, cx: 0, cy: 0 }
+  let view: View = { w: 0, h: 0, side: 0, cx: 0, cy: 0, floating, light }
   // Only measure our own CSS anchor, never inspect conversation text or file names.
-  const zone = host.parentElement?.querySelector('[data-jv-zone]')
+  const zone = floating ? null : host.parentElement?.querySelector('[data-jv-zone]')
   let renderer: Reactor | null = null
   let surface: HTMLCanvasElement | null = null
   let pending: number | undefined
   let timer: number | undefined
-  let time = 0
+  const clock = new Motion()
   let scanStart = -Infinity
   let dirty = true
   let layout = true
@@ -108,16 +116,18 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
   function measure() {
     const w = host.clientWidth
     const h = host.clientHeight
-    const area = zone?.getBoundingClientRect()
+    const area = floating ? undefined : zone?.getBoundingClientRect()
     const compact = area && area.height > 0 && area.height < h && area.width > 0
     const cx = compact ? area.left + area.width / 2 : w / 2
     const cy = compact ? area.height / 2 : h / 2
     const side = compact ? Math.min(area.height * 0.87, area.width * 0.65) : Math.min(h * 0.68, w * 0.65)
-    view = { w, h, side, cx, cy }
+    view = { w, h, side, cx, cy, floating, light }
     if (!w || !h) return
     // A fixed supersampling ceiling and a CSS-area budget, no device queries.
     const scale = Math.min(1.5, Math.sqrt(3_300_000 / (w * h)), 4096 / Math.max(w, h))
-    base ??= plate.getContext('2d', { alpha: false })
+    // A narrow page may place text directly against either viewport edge.
+    plate.style.opacity = overlay.style.opacity = floating && w < 660 ? '0.38' : '1'
+    base ??= plate.getContext('2d', { alpha: true })
     fx ??= overlay.getContext('2d')
     if (!base || !fx) return fail(canvasFailure)
     for (const [canvas, context] of [
@@ -137,7 +147,9 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
           surface.style.left = cx + 'px'
           surface.style.top = cy + 'px'
           surface.style.width = surface.style.height = side + 'px'
-          renderer.resize(side, scale)
+          // Keep text legible on arbitrary sites, regardless of their palette.
+          surface.style.opacity = floating ? (light ? '0.055' : '0.085') : '1'
+          renderer.resize(side, floating ? Math.min(1, scale) : scale)
         }
       } catch {
         return fail(reactorFailure)
@@ -212,11 +224,17 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
       const animate = focused && settings.effects && settings.motion && !reduced.matches
       const elapsed = budget.tick(now, settings, dirty)
       if (elapsed !== null) {
-        if (animate) time += elapsed * settings.speed
+        if (animate) clock.advance(elapsed, settings, streaming)
         else scanStart = -Infinity
-        if (renderer && (dirty || settings.spin > 0)) {
+        if (renderer && (dirty || settings.spin > 0 || (settings.pulse && settings.ripple))) {
           try {
-            renderer.draw(time * settings.spin, settings.glow ? settings.intensity : 0)
+            renderer.draw(
+              clock.spin,
+              settings.glow ? settings.intensity : 0,
+              settings.depth,
+              clock.disturbance(settings.ripple),
+              light,
+            )
           } catch {
             return fail(reactorFailure)
           }
@@ -226,16 +244,26 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
           dirty = false
         }
         if (settings.effects) {
-          drawMotion(fx, view, settings, traces, time, ((time - scanStart) * settings.scanSpeed) / 0.95)
+          drawMotion(
+            fx,
+            view,
+            settings,
+            traces,
+            clock,
+            ((clock.time - scanStart) * settings.scanSpeed) / 0.95,
+          )
         }
         painted = true
       }
       const moving =
-        (renderer && (settings.spin || settings.simulatedMeters || (settings.glow && settings.pulse))) ||
+        (renderer &&
+          (settings.spin ||
+            (!floating && settings.simulatedMeters) ||
+            (((!floating && settings.glow) || settings.ripple) && settings.pulse))) ||
         settings.scanlines ||
         (settings.particles && settings.density && settings.drift) ||
         (settings.grid && settings.flow) ||
-        (time - scanStart) * settings.scanSpeed <= 0.95
+        (clock.time - scanStart) * settings.scanSpeed <= 0.95
       if (!animate || !moving) {
         budget.pause()
         return
@@ -269,14 +297,20 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
       const hadCore = old.effects && old.reactor
       const hasCore = settings.effects && settings.reactor
       if (hadCore && !hasCore) dropRenderer()
-      if (scan !== next.scan && focused && !document.hidden && settings.effects) {
-        scanStart = time
+      const changedMode = floating !== !!next.overlay || light !== (!!next.overlay && !!next.light)
+      floating = !!next.overlay
+      light = floating && !!next.light
+      const changedPhase = streaming !== !!next.streaming
+      streaming = !!next.streaming
+      const trigger = scan !== next.scan
+      if ((trigger || changedPhase) && focused && !document.hidden && settings.effects) {
+        if (trigger) scanStart = clock.time
         activity()
         cancel()
         schedule()
       }
       scan = next.scan
-      if (hasCore !== hadCore || settings.effects !== old.effects) resize()
+      if (changedMode || hasCore !== hadCore || settings.effects !== old.effects) resize()
       else if (old !== settings) invalidate()
     },
     dispose,
@@ -296,13 +330,22 @@ function Stage(props: Props) {
       engine.current = undefined
     }
   }, [])
-  useLayoutEffect(() => engine.current?.update(props), [props.settings, props.scan, props.onFailure])
+  useLayoutEffect(
+    () => engine.current?.update(props),
+    [props.settings, props.scan, props.onFailure, props.overlay, props.light, props.streaming],
+  )
   return (
     <div
       aria-hidden="true"
       data-jarvis-hud=""
       ref={host}
-      style={{ ...full, overflow: 'hidden', background: '#030711', contain: 'strict' }}
+      style={{
+        ...full,
+        position: props.overlay ? 'fixed' : 'absolute',
+        overflow: 'hidden',
+        background: props.overlay ? 'transparent' : '#030711',
+        contain: 'strict',
+      }}
     >
       <canvas ref={plate} style={full} />
       <canvas ref={overlay} style={full} />

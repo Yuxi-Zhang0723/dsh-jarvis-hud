@@ -13,6 +13,7 @@ test('the runtime has no direct networking, file picker, clipboard, location or 
     sources,
     readFileSync('lib/client.js', 'utf8'),
     readFileSync('lib/index.js', 'utf8'),
+    readFileSync('web/worker.js', 'utf8'),
   ]) {
     assert.equal(
       /\b(?:fetch|sendBeacon|XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection|WebTransport|SharedWorker|Worker|FileReader|showOpenFilePicker|showDirectoryPicker|enumerateDevices|getDisplayMedia|MediaRecorder)\s*\(/.test(
@@ -35,6 +36,9 @@ test('settings never restore or export voice grants even from a hand-edited file
   const data = {
     ...defaults,
     voice: true,
+    pageAccess: true,
+    streamRead: true,
+    listenAfterBreak: true,
     bargeIn: true,
     cloudAsr: true,
     cloudTts: true,
@@ -50,6 +54,8 @@ test('settings never restore or export voice grants even from a hand-edited file
     assert.equal(Object.hasOwn(JSON.parse(encode(data)), k), false)
     assert.equal(restored[k as keyof typeof restored], v)
   }
+  assert.equal(restored.pageAccess, false)
+  assert.equal(Object.hasOwn(JSON.parse(encode(data)), 'pageAccess'), false)
   assert.equal(restored.diagnostics, true)
   assert.equal(restored.noiseSuppression, false)
   assert.equal(restored.wakeSensitivity, 1)

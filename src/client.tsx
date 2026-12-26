@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Background } from './hud/Background'
 import { Panels } from './Panel'
 import { SettingsPage } from './SettingsPage'
-import { createRuntime, type Services } from './runtime'
+import { dshRuntime, type Services } from './dsh'
 import skin from './skin.css'
 import controls from './controls.css'
 
@@ -58,7 +58,7 @@ export function apply(ctx: Client) {
   }
 }
 function register(ctx: Client) {
-  const runtime = createRuntime(ctx)
+  const runtime = dshRuntime(ctx)
   const disposers: Dispose[] = []
   try {
     ctx.effect(() => runtime.dispose, 'jarvis: visual and voice lifetime')
@@ -74,7 +74,7 @@ function register(ctx: Client) {
       }
     }
     function Scene() {
-      const { settings, scan } = useJarvisState()
+      const { settings, scan, status } = useJarvisState()
       if (!settings.enabled || !settings.hud) return null
       return createPortal(
         <div
@@ -83,7 +83,12 @@ function register(ctx: Client) {
           style={{ position: 'fixed', inset: 0, zIndex: -1, pointerEvents: 'none' }}
         >
           <div data-jv-zone="" />
-          <Background settings={settings} scan={scan} onFailure={runtime.fallback} />
+          <Background
+            streaming={status === 'streaming'}
+            settings={settings}
+            scan={scan}
+            onFailure={runtime.fallback}
+          />
         </div>,
         document.body,
       )

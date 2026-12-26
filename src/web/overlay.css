@@ -1,0 +1,70 @@
+:host {
+  all: initial !important;
+  position: fixed !important;
+  inset: 0 !important;
+  pointer-events: none !important;
+  z-index: 24 !important;
+  overflow: visible !important;
+  color-scheme: dark !important;
+  direction: ltr;
+}
+.jv-shell {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  isolation: isolate;
+}
+.jv-shell[data-fx] .jv-panel {
+  backdrop-filter: blur(15px);
+}
+.jv-shell[data-light] .jv-panel {
+  background-color: rgb(3 20 37 / calc(0.68 + 0.31 * var(--jv-opacity)));
+  border-color: #246483;
+  box-shadow: 0 9px 34px #00264238;
+}
+.jv-shell[data-hover] .jv button:hover {
+  box-shadow: inset 0 0 14px #00e8ff25;
+}
+.jv-shell .jv-panel {
+  margin: 0;
+}
+.jv-options {
+  width: min(810px, calc(100vw - 30px));
+  max-height: 91dvh;
+  padding: 0;
+  pointer-events: auto;
+  color: #d5f2ff;
+  background: #061324;
+  border: 1px solid #285470;
+  border-radius: 16px;
+  margin: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #25657b transparent;
+}
+.jv-options::backdrop {
+  background: #010b17ad;
+  backdrop-filter: blur(3px);
+}
+.jv-options .jv-settings {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  max-height: none;
+}
+.jv-bar {
+  display: flex;
+  padding: 10px 20px;
+  gap: 12px;
+  align-items: center;
+  background: #071c2e;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-bottom: 1px solid #285470;
+}
+.jv-bar span {
+  color: #84dfef;
+  letter-spacing: 0.14em;
+  margin-right: auto;
+  font-size: 11px;
+}

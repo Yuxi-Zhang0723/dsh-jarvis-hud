@@ -20,17 +20,18 @@ export function parseLayout(value: string | null): Layout {
   }
   return result
 }
-export function readLayout(): Layout {
+export type Preferences = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+export function readLayout(store?: Preferences): Layout {
   try {
-    return parseLayout(localStorage.getItem(layoutKey))
+    return parseLayout((store ?? localStorage).getItem(layoutKey))
   } catch {
     return {}
   }
 }
-export function saveLayout(value: Layout) {
+export function saveLayout(value: Layout, store?: Preferences) {
   try {
-    if (Object.keys(value).length) localStorage.setItem(layoutKey, JSON.stringify(value))
-    else localStorage.removeItem(layoutKey)
+    if (Object.keys(value).length) (store ?? localStorage).setItem(layoutKey, JSON.stringify(value))
+    else (store ?? localStorage).removeItem(layoutKey)
   } catch {
     /* Current-window layout still works without storage. */
   }
@@ -91,4 +92,23 @@ export function place(
       }
     }
   return best
+}
+
+/** Attract matching edges, or align beside a neighbour. Safety placement still has the last word. */
+export function magnet(pos: Point, size: Size, view: Size, distance: number, peer?: Box): Point {
+  if (!distance) return pos
+  const xs = [8, view.width - size.width - 8],
+    ys = [62, view.height - size.height - 8]
+  if (peer) {
+    xs.push(peer.x, peer.x + peer.width - size.width, peer.x - size.width - 8, peer.x + peer.width + 8)
+    ys.push(peer.y, peer.y + peer.height - size.height, peer.y - size.height - 8, peer.y + peer.height + 8)
+  }
+  function snap(v: number, choices: number[]) {
+    const best = choices.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a))
+    return Math.abs(v - best) <= distance ? best : v
+  }
+  return { x: snap(pos.x, xs), y: snap(pos.y, ys) }
+}
+export function groupSize(a: Size, b: Size) {
+  return { width: Math.max(a.width, b.width), height: a.height + 8 + b.height }
 }

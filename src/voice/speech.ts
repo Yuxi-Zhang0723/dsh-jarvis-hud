@@ -10,6 +10,7 @@ export interface Recognition {
   onerror: ((event: { error: string }) => void) | null
   onend: (() => void) | null
   start(track: MediaStreamTrack): void
+  stop?(): void
   abort(): void
 }
 
@@ -139,4 +140,28 @@ export function* phrases(text: string): Generator<string> {
     }
   }
   if (phrase.trim()) yield phrase.trim()
+}
+
+export type VoiceAction = 'scrollUp' | 'scrollDown' | 'top' | 'bottom' | 'sendDraft' | 'clear'
+
+/** Exact spoken UI intents only. The host owns confirmation and execution. */
+export function voiceCommand(text: string): VoiceAction | undefined {
+  const command = text
+    .toLowerCase()
+    .replace(/[\s，,。.!！?？-]/g, '')
+    .replace(/^(请|please)/, '')
+  if (/^(?:向|往)?上(?:滚动?|翻页?)$|^scrollup$/.test(command)) return 'scrollUp'
+  if (/^(?:向|往)?下(?:滚动?|翻页?)$|^scrolldown$/.test(command)) return 'scrollDown'
+  if (/^(?:滚动到|滚到|回到|跳到|返回)(?:顶部|最上面|开头)$|^(?:scrollto|goto)(?:the)?top$/.test(command))
+    return 'top'
+  if (/^(?:滚动到|滚到|回到|跳到|返回)(?:底部|最下面|末尾)$|^(?:scrollto|goto)(?:the)?bottom$/.test(command))
+    return 'bottom'
+  if (/^发送(?:当前|上屏|输入框中的?)?(?:草稿|输入框内容|内容)$|^send(?:the|current)?draft$/.test(command))
+    return 'sendDraft'
+  if (
+    /^清空(?:当前)?(?:会话|对话|聊天|聊天记录)$|^clear(?:the|current)?(?:conversation|chat|session)$/.test(
+      command,
+    )
+  )
+    return 'clear'
 }

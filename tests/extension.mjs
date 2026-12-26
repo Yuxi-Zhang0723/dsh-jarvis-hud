@@ -1,0 +1,271 @@
+// Launch an unpacked MV3 worker in a disposable profile, then exercise the ZIP's exact script on fixtures.
+// No account, real conversation, external model, speech service, microphone or live website is needed.
+import assert from 'node:assert/strict'
+import { readFile, mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { unzipSync } from 'fflate'
+import { chromium } from 'playwright-core'
+import { build } from 'esbuild'
+
+const version = JSON.parse(await readFile('package.json', 'utf8')).version
+const files = unzipSync(await readFile('dist/jarvis-hud-browser-' + version + '.zip'))
+const code = new TextDecoder().decode(files['overlay.js'])
+assert.doesNotMatch(
+  code,
+  /\b(?:fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|RTCPeerConnection|WebTransport|eval|FileReader|MediaRecorder|enumerateDevices)\s*\(|__ModuleLoader__|jarvisLocalVoice|dsh-experimental|\.clipboard\b|\.geolocation\b/,
+)
+const sites = (
+  await build({
+    entryPoints: ['src/web/sites.ts'],
+    write: false,
+    bundle: true,
+    format: 'iife',
+    globalName: 'testPages',
+  })
+).outputFiles[0].text
+const folder = await mkdtemp(join(tmpdir(), 'jarvis-extension-'))
+const { writeFile } = await import('node:fs/promises')
+for (const [name, bytes] of Object.entries(files)) {
+  assert.match(name, /^[a-zA-Z_.]+$/)
+  await writeFile(join(folder, name), bytes)
+}
+const ctx = await chromium.launchPersistentContext('', {
+  executablePath: process.env.CHROMIUM_PATH,
+  headless: true,
+  channel: 'chromium',
+  args: [
+    '--disable-extensions-except=' + folder,
+    '--load-extension=' + folder,
+    '--use-angle=swiftshader',
+    '--enable-unsafe-swiftshader',
+    '--no-sandbox',
+  ],
+  viewport: { width: 1390, height: 940 },
+})
+try {
+  if (!process.env.FIXTURE_ONLY) {
+    const worker = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker', { timeout: 10000 }))
+    const manifest = await worker.evaluate(() => chrome.runtime.getManifest())
+    assert.equal(manifest.version, version)
+    assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage'])
+    assert.equal(await worker.evaluate(() => chrome.action.onClicked.hasListeners()), true)
+    console.info('PASS browser loaded unpacked ZIP, MV3 worker, action and declared permissions')
+  }
+  const problems = []
+  for (const isGPT of [true, false]) {
+    const page = await ctx.newPage()
+    page.setDefaultTimeout(12500)
+    const site = isGPT ? 'https://chatgpt.com/c/fixture' : 'https://example.invalid/chat'
+    await page.route('**/*', (route) => {
+      if (route.request().url() === site && route.request().isNavigationRequest())
+        return route.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: `<style>body{background:#f8f9fb;color:#232e45} main{margin:75px 15% 0 25%;height:55vh;overflow:auto}form{position:fixed;bottom:30px;left:27%}textarea{width:540px;height:90px}</style>
+        <main><div data-message-author-role="assistant" data-role="assistant"><p class="markdown">历史内容不能读。</p></div></main>
+        <form><textarea id="prompt-textarea"></textarea><button data-testid="send-button" data-action="send" type="button">Send</button></form>`,
+        })
+      problems.push(route.request().resourceType())
+      return route.abort()
+    })
+    page.on('pageerror', (e) => {
+      problems.push(e.name)
+      console.error(e.message.slice(0, 100))
+    })
+    await page.goto(site)
+    await page.evaluate((chat) => {
+      // This script intentionally makes the closed root visible ONLY to the fixture's assertions.
+      const attach = Element.prototype.attachShadow
+      Element.prototype.attachShadow = function (init) {
+        return attach.call(this, { ...init, mode: 'open' })
+      }
+      const log = (window.results = { grants: 0, spoken: [], captured: 0, store: {}, stops: 0 })
+      const db = log.store
+      window.chrome ??= {}
+      window.chrome.storage = {
+        local: {
+          get: async () => ({ ...db }),
+          set: async (v) => Object.assign(db, v),
+          remove: async (k) => delete db[k],
+        },
+      }
+      Object.defineProperty(navigator, 'mediaDevices', {
+        value: {
+          getUserMedia: async () => {
+            log.grants++
+            throw Error()
+          },
+        },
+      })
+      window.SpeechSynthesisUtterance = class {
+        constructor(text) {
+          this.text = text
+        }
+      }
+      Object.defineProperty(window, 'speechSynthesis', {
+        value: {
+          getVoices: () => [{ localService: true, name: 'Test', lang: 'zh-CN', voiceURI: 'demo' }],
+          speak: (u) => {
+            log.spoken.push(u.text)
+            u.onstart?.()
+            setTimeout(() => u.onend?.(), 35)
+          },
+          cancel: () => {
+            log.stops++
+          },
+          speaking: false,
+          pending: false,
+          paused: false,
+        },
+      })
+      const a = chat ? 'data-message-author-role' : 'data-role'
+      window.finish = () => document.querySelector('button[data-action=stop]')?.remove()
+      document.querySelector('form button').onclick = () => {
+        const main = document.querySelector('main')
+        main.insertAdjacentHTML(
+          'beforeend',
+          '<div ' +
+            a +
+            '="user">用户问题永不朗读。</div><div ' +
+            a +
+            '="assistant"><div class="markdown"><span hidden>隐藏内容。</span><button>按钮文字。</button><span data-reasoning>推理。</span><p>第一句话。</p></div></div><button type="button" data-action="stop" data-testid="stop-button"></button>',
+        )
+      }
+      window.next = () => {
+        Array.from(document.querySelectorAll('main .markdown'))
+          .at(-1)
+          .insertAdjacentHTML('beforeend', '<p>第二句话。</p>')
+      }
+    }, isGPT)
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    const flag = (name) => page.getByRole('checkbox', { name, exact: true })
+    const send = () => button('Send').click()
+    const close = () => button('完成').click()
+    const open = () => button('界面设置').click()
+    const accept = async (name) => {
+      await flag(name).click()
+      await button('我已了解，继续').click()
+      assert(await flag(name).isChecked())
+    }
+    const stats = () => page.evaluate(() => window.results)
+    await page.addScriptTag({ content: code })
+    await button('界面设置').waitFor()
+    await send()
+    await page.waitForTimeout(170)
+    assert.deepEqual((await stats()).spoken, [])
+    await page.evaluate(() => window.finish())
+    await open()
+    await flag('允许当前页面适配').click()
+    await button('取消').click()
+    assert.equal(await flag('允许当前页面适配').isChecked(), false)
+    await accept('允许当前页面适配')
+    await flag('本次启用').check()
+    await accept('自动朗读新回复')
+    await accept('边生成边朗读')
+    await flag('独立仪表面板').check()
+    await flag('组合拖动面板').check()
+    await close()
+    await button('界面设置').waitFor()
+    await page.waitForTimeout(200)
+    const anchor = page.locator('[data-jarvis-overlay]')
+    const panel = anchor.locator('[data-jv-panel=console]')
+    const aux = anchor.locator('[data-jv-panel=instruments]')
+    const b = await panel.boundingBox(),
+      c = await aux.boundingBox()
+    assert.equal(b.x, c.x)
+    assert.ok(Math.abs(b.y + b.height + 8 - c.y) < 1)
+    const grip = await panel.locator('.jv-grip').boundingBox()
+    await page.mouse.move(grip.x + 10, grip.y + 7)
+    await page.mouse.down()
+    await page.mouse.move(24, 148, { steps: 6 })
+    await page.mouse.up()
+    await page.waitForTimeout(240)
+    assert.equal((await panel.boundingBox()).x, 8)
+    assert.equal((await aux.boundingBox()).x, 8)
+    assert.equal((await stats()).spoken.length, 0)
+    await send()
+    await page.waitForFunction(() => window.results.spoken.length === 1)
+    assert(await page.locator('button[data-action=stop]').isVisible())
+    await page.evaluate(() => window.next())
+    await page.waitForFunction(() => window.results.spoken.length === 2)
+    await page.evaluate(() => window.finish())
+    await page.waitForTimeout(820)
+    assert.deepEqual(
+      (await stats()).spoken.map((x) => x.trim()),
+      ['第一句话。', '第二句话。'],
+    )
+    await page.evaluate(() => {
+      const modal = document.createElement('div')
+      modal.role = 'menu'
+      modal.textContent = 'native'
+      document.body.append(modal)
+    })
+    await panel.waitFor({ state: 'hidden' })
+    await page.evaluate(() => document.querySelector('[role=menu]').remove())
+    await panel.waitFor()
+    await send()
+    await page.waitForFunction(() => window.results.spoken.length === 3)
+    await page.evaluate(() => {
+      history.pushState({}, '', '/other')
+      window.next()
+    })
+    await page.waitForTimeout(700)
+    await open()
+    assert.equal(await flag('本次启用').isChecked(), false)
+    assert.equal(await flag('允许当前页面适配').isChecked(), false)
+    await close()
+    await panel.waitFor()
+    await page.addScriptTag({ content: code })
+    await anchor.waitFor({ state: 'detached' })
+    const record = await stats()
+    assert.equal(record.grants, 0)
+    assert.equal(record.spoken.length, 3)
+    assert.doesNotMatch(
+      JSON.stringify(record.store),
+      /用户问题|第一句|第二句|pageAccess|streamRead|autoRead|cloudTts|chatgpt|fixture/,
+    )
+    assert.equal(await page.evaluate(() => localStorage.length), 0)
+    assert.deepEqual(problems, [])
+    console.info(
+      'PASS ' +
+        (isGPT ? 'ChatGPT' : 'generic') +
+        ' fixture: consent, no history, streaming, safe layout, URL revocation, unload, zero mic and network calls',
+    )
+    // Test the adapter alone with synthetic controls. No text is sent to a real site.
+    await page.addScriptTag({ content: sites })
+    const verify = await page.evaluate((chat) => {
+      const site = testPages.selectors(chat)
+      let submitted = 0
+      const send = document.querySelector('form button')
+      send.onclick = () => {
+        submitted++
+      }
+      window.finish()
+      const box = document.querySelector('textarea')
+      box.value = 'old'
+      const overwrite = testPages.fill(site, 'new')
+      const before = box.value
+      box.value = ''
+      const fill = testPages.fill(site, 'new')
+      const sentOnFill = submitted
+      const sendOnce = testPages.perform(site, 'sendDraft', () => {})
+      send.after(send.cloneNode(true))
+      const sendTwice = testPages.perform(site, 'sendDraft', () => {})
+      return { overwrite, before, fill, value: box.value, sentOnFill, sendOnce, sendTwice, submitted }
+    }, isGPT)
+    assert.deepEqual(verify, {
+      overwrite: false,
+      before: 'old',
+      fill: true,
+      value: 'new',
+      sentOnFill: 0,
+      sendOnce: true,
+      sendTwice: false,
+      submitted: 1,
+    })
+    await page.close()
+  }
+} finally {
+  await ctx.close()
+  await rm(folder, { recursive: true, force: true })
+}

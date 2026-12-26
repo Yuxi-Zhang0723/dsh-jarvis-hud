@@ -8,15 +8,39 @@ export const warnings = {
   ],
   cloudTts: [
     '允许云端播报？',
-    '使用远程系统音色时，试听文本或助手回复正文可能传给语音服务商。若同时启用自动朗读，新的完整回复也可能被发送。',
+    '使用远程系统音色时，试听文本或助手回复正文可能传给语音服务商。若同时启用自动朗读，新回复或尚未完成的分句也可能被发送。',
   ],
   bargeIn: [
     '允许说话打断？',
-    '每次朗读时会短暂使用麦克风检测音量，包括自动朗读。检测在本机完成，可能被环境声触发。结束后停止采集，不自动听写。',
+    '每次朗读时会短暂使用麦克风检测音量，包括自动朗读。检测在本机完成，可能被环境声触发。结束后停止采集。打断后继续听写需另行授权。',
+  ],
+  pageAccess: [
+    '允许适配当前聊天页面？',
+    '仅在这个页面观察新消息的角色和状态。只有开启朗读才提取新助手正文。可在核对后填入草稿或操作原生按钮。网站能看到填入的内容，可能自动保存或联网。关闭适配、切换地址或卸载后失效。',
+  ],
+  streamRead: [
+    '边生成边朗读？',
+    '分句可能不完整，后续修订无法撤回已经发出的声音。若另行授权云端音色，生成中的正文片段也可能发给服务商。',
+  ],
+  listenAfterBreak: [
+    '打断后开始本地听写？',
+    '检测到足够大的声音会中止播报，随即新开一次限时本地识别。请在提示后说出指令。环境噪音也可能误触发。听写不使用云端且需核对后再提交。',
+  ],
+  fill: [
+    '填入当前网页？',
+    '确认后会将核对过的文字放入当前网页的空输入框。网页可能立即保存、处理或上传草稿。扩展不会自动按发送。',
+  ],
+  sendDraft: [
+    '发送页面上现有的草稿？',
+    '请先在原页面核对文字、附件和当前会话。确认后将点击宿主的发送按钮，可能调用在线模型、工具或其他服务。',
+  ],
+  clear: [
+    '打开空白对话？',
+    '只尝试操作当前网站或 DSH 的新建会话控件。会离开当前页面，旧记录会保留。如有未保存内容请取消。',
   ],
   autoRead: [
     '自动朗读新回复？',
-    '插件会处理新完成的助手正文，周围的人可能听到内容。若另行允许云端音色，正文可能传给语音服务商。',
+    '插件会处理新回复的助手正文，周围的人可能听到内容。若另行允许云端音色，正文可能传给语音服务商。',
   ],
   autoSend: [
     '跳过发送确认？',
@@ -37,8 +61,9 @@ export const warnings = {
 } as const
 export type Risk = keyof typeof warnings
 type Action = { risk: Risk; accept: () => void }
-function Notice({ item, close }: { item: Action; close: () => void }) {
+export function Notice({ item, close }: { item: Action; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const opened = useRef(location.href)
   const [title, body] = warnings[item.risk]
   useLayoutEffect(() => {
     const surface = dialog.current!
@@ -53,16 +78,18 @@ function Notice({ item, close }: { item: Action; close: () => void }) {
       window.removeEventListener('blur', close)
       surface.close()
     }
-  }, [item])
+  }, [item.risk])
   return (
     <dialog className="jv jv-notice" aria-label={title} ref={dialog} onCancel={close}>
       <small>J.A.R.V.I.S.　/　隐私确认</small>
       <h3>{title}</h3>
       <p>{body}</p>
       <p>
-        {['install', 'send'].includes(item.risk)
+        {['install', 'send', 'sendDraft', 'clear', 'fill'].includes(item.risk)
           ? '仅执行这一次。'
-          : '仅对当前窗口的本次启用生效，关闭语音或刷新后失效。'}
+          : item.risk === 'pageAccess'
+            ? '仅授权当前页面。'
+            : '仅对当前窗口的本次启用生效，关闭语音或刷新后失效。'}
       </p>
       <footer>
         <button type="button" autoFocus onClick={close}>
@@ -72,8 +99,10 @@ function Notice({ item, close }: { item: Action; close: () => void }) {
           type="button"
           onClick={(event) => {
             if (!event.isTrusted || document.hidden || !document.hasFocus()) return
+            // Restore the page editor's focusability before filling a confirmed draft.
+            dialog.current?.close()
+            if (opened.current === location.href) item.accept()
             close()
-            item.accept()
           }}
         >
           我已了解，继续

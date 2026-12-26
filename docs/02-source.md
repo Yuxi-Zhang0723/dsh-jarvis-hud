@@ -2,12 +2,14 @@
 
 | 可以提交的路径 | 职责 |
 | --- | --- |
+| web、src/web | B 独立清单、工具栏入口、网页选择器、受控适配与透明叠加层 |
+| src/platform.ts、src/dsh.ts、src/hostActions.ts | 共用接口与 A 版宿主绑定、语音页面操作 |
 | src/index.ts、src/client.tsx | Host 发现、Client 插槽注册、主题和会话生命周期 |
 | src/runtime.ts、src/settings.ts、src/session.ts | 状态、快捷键、偏好白名单、主会话订阅与文本队列 |
 | src/theme.ts、src/skin.css、src/controls.css、src/css.d.ts | 原生变量和皮肤的限定样式 |
-| src/hud/Background.tsx、plate.ts、reactor.ts、animation.ts | 帧调度、矢量绘制、三维几何、资源回收 |
+| src/hud/Background.tsx、plate.ts、reactor.ts、animation.ts、optics.ts | 帧调度、矢量绘制、三维几何、资源回收 |
 | src/Panel.tsx、src/SettingsPage.tsx、src/consent.tsx、src/layout.tsx、src/placement.ts | 状态、模拟进度、波形、拖拽、折叠、参数、按次权限和音色 |
-| src/voice/index.ts、speech.ts、audio.ts、microphone.ts | 唤醒、语言能力协商、指令、朗读、本地桥接与音频分析 |
+| src/voice/index.ts、speech.ts、audio.ts、microphone.ts、stream.ts | 唤醒、语言能力协商、指令、朗读、本地桥接与音频分析 |
 | src/voice/voice.test.ts、tests、scripts | 回归测试、真实 WebUI 集成、构建与发行文件检查 |
 | config/voice.example.json | 始终留空的合法结构样例 |
 | lib、locale、icon.svg、包清单、锁文件、补丁、说明与许可 | Git 安装所需构建产物及使用信息 |

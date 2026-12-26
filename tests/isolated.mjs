@@ -112,7 +112,10 @@ function fixture(React, dom, createRoot) {
       events.revision++
       events.change = {
         kind: 'append',
-        entries: [{ event: { type: 'assistant/live-chunk', data: { turn: 1 } } }],
+        entries: [
+          { event: { type: 'turn/start', data: { turn: 1 } } },
+          { type: 'transient', event: { type: 'assistant/live-chunk', data: { turn: 1 } } },
+        ],
       }
       for (const fn of subscriptions) fn()
     }

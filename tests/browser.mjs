@@ -118,7 +118,7 @@ try {
   const optIn = settings.getByRole('checkbox', { name: '本次启用' })
   assert.equal(await optIn.isChecked(), false)
   await optIn.check()
-  for (const name of ['允许云端识别', '允许云端播报', '跳过确认并自动发送', '自动读出完成的回复']) {
+  for (const name of ['允许云端识别', '允许云端播报', '跳过确认并自动发送', '自动朗读新回复']) {
     const flag = settings.getByRole('checkbox', { name })
     assert.equal(await flag.isChecked(), false)
   }

@@ -1,0 +1,50 @@
+import { createSession, type SessionContext } from './session'
+import { themeLayer, type Theme } from './theme'
+import type { VoiceOptions } from './voice'
+import { dshAction } from './hostActions'
+import { createRuntime } from './runtime'
+
+export interface Services extends SessionContext {
+  theme: Theme
+  get(key: 'pluginNavigation'): { openBundle(name: string): void } | undefined
+  get(key: 'settingsNavigation'): { open(options: { section: string }): void } | undefined
+  get(key: 'conversation'): { blocks: { storeFor(id: string): { getSnapshot(): unknown } } } | undefined
+  get(key: 'jarvisLocalVoice'): { synthesize: NonNullable<VoiceOptions['bridge']> } | undefined
+}
+export function dshRuntime(ctx: Services) {
+  return createRuntime({
+    web: false,
+    scope: document,
+    layer: themeLayer(ctx.theme),
+    storage: {
+      getItem: (k) => localStorage.getItem(k),
+      setItem: (k, v) => localStorage.setItem(k, v),
+      removeItem: (k) => localStorage.removeItem(k),
+    },
+    connect: (hooks) =>
+      createSession(ctx, {
+        ...hooks,
+        blocked: (id) => ctx.get('conversation')?.blocks.storeFor(id).getSnapshot() !== undefined,
+      }),
+    action: dshAction,
+    // Optional external provider. It receives text only after explicit consent and controls its own network use.
+    bridge: async (text, options) => {
+      const local = ctx.get('jarvisLocalVoice')
+      if (!local) throw Error('Local voice bridge unavailable')
+      return local.synthesize(text, options)
+    },
+    hasBridge: () => !!ctx.get('jarvisLocalVoice'),
+    openSettings() {
+      const nav = ctx.get('settingsNavigation')
+      if (!nav) return false
+      nav.open({ section: 'jarvis-hud' })
+      return true
+    },
+    openNative() {
+      const nav = ctx.get('pluginNavigation')
+      if (!nav) return false
+      nav.openBundle('@deepseek-ai/dsh-experimental-voice-input-bundle')
+      return true
+    },
+  })
+}

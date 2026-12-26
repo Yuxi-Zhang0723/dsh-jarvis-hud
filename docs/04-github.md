@@ -11,6 +11,7 @@ git switch -c improve-hud
 npm ci --ignore-scripts
 npm run check
 npm run test:privacy
+npm run test:web
 npm run smoke
 git check-ignore -v private/voice.local.json private/preferences.local.json config/voice.private.json .env
 git status --short
@@ -31,7 +32,7 @@ git push -u origin improve-hud
 git init -b main
 git add -- .gitattributes .gitignore .prettierrc.json LICENSE README.md THIRD_PARTY.md \
   package.json package-lock.json tsconfig.json cordis.patch.yml icon.svg \
-  config/voice.example.json locale src tests scripts lib docs
+  config/voice.example.json locale src web tests scripts lib docs
 git diff --cached --stat
 git diff --cached --check
 git commit -m "Initialize Cordis HUD"
@@ -42,18 +43,20 @@ gh repo create my-dsh-hud --public --source=. --remote=origin --push
 
 ## 版本发布
 
-锁定版本号并同步 package.json、package-lock.json、README 直链和文档。在干净的主分支完成构建测试，核对 git 状态、包内文件和校验值。以下为新版本的示例，不要替换或重发已有标签。
+锁定版本号并同步 web/manifest.json、package.json、package-lock.json、README 直链和文档。在干净的主分支完成构建测试，核对 git 状态、包内文件和校验值。以下为新版本的示例，不要替换或重发已有标签。
 
 ```bash
 npm run pack:plugin
 version="$(node -p 'require("./package.json").version')"
 asset="dsh-jarvis-hud-${version}.tgz"
 tar -tzf "$asset"
-shasum -a 256 "$asset"
+browser="dist/jarvis-hud-browser-${version}.zip"
+unzip -l "$browser"
+shasum -a 256 "$asset" "$browser"
 git status -sb
 git ls-remote origin refs/heads/main
 git rev-parse HEAD
-gh release create "v${version}" "$asset" --target "$(git rev-parse HEAD)" \
+gh release create "v${version}" "$asset" "$browser" --target "$(git rev-parse HEAD)" \
   --title "J.A.R.V.I.S. HUD ${version}" --generate-notes
 ```
 

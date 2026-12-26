@@ -66,16 +66,18 @@ export class AudioGraph {
     for (let i = 0; i < out.length; i++) out[i] = this.samples[Math.floor(i * scale)]!
   }
 
-  /** Two original, non-musical frequency sweeps generated locally. No audio assets. */
-  chirp(volume: number, scan = false): boolean {
+  /** Original, non-musical frequency sweeps generated locally. No audio assets. */
+  chirp(volume: number, kind: 'wake' | 'scan' | 'break' = 'wake'): boolean {
+    const scan = kind === 'scan'
+    const interrupt = kind === 'break'
     if (!volume || !this.running) return false
     const ctx = this.context
     const tone = ctx.createOscillator()
     const gain = ctx.createGain()
     const t = ctx.currentTime
-    const duration = scan ? 0.165 : 0.105
-    tone.frequency.setValueAtTime(scan ? 1450 : 620, t)
-    tone.frequency.exponentialRampToValueAtTime(scan ? 280 : 1720, t + duration * 0.75)
+    const duration = interrupt ? 0.07 : scan ? 0.165 : 0.105
+    tone.frequency.setValueAtTime(interrupt ? 880 : scan ? 1450 : 620, t)
+    tone.frequency.exponentialRampToValueAtTime(interrupt ? 165 : scan ? 280 : 1720, t + duration * 0.75)
     gain.gain.setValueAtTime(0, t)
     gain.gain.linearRampToValueAtTime((scan ? 0.035 : 0.07) * volume, t + 0.008)
     gain.gain.exponentialRampToValueAtTime(0.00001, t + duration)

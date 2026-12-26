@@ -77,3 +77,41 @@ export class FrameBudget {
     return Math.min(100, dt) / 1000
   }
 }
+
+type Speeds = { speed: number; spin: number; pulse: number; drift: number; flow: number; streamBoost: number }
+
+/** Continuously integrate each phase. Changing speed or entering a reply never
+ * repositions existing particles or instantaneously rotates the instrument. */
+export class Motion {
+  time = 0
+  spin = 0
+  pulse = 0
+  drift = 0
+  flow = 0
+  boost = 0
+
+  advance(seconds: number, settings: Speeds, streaming: boolean) {
+    const dt = seconds * settings.speed
+    if (dt <= 0) return
+    const target = streaming ? settings.streamBoost : 0
+    const rate = target > this.boost ? 5 : 2.5
+    // Exact solution of b' = rate * (target - b), and integral of b over dt.
+    const change = (this.boost - target) * Math.expm1(-rate * dt)
+    const response = Math.max(0, target * dt - change / rate)
+    this.boost += change
+    this.time += dt
+    this.spin += (dt + 0.18 * response) * settings.spin
+    this.pulse += (dt + 0.25 * response) * settings.pulse
+    this.drift += (dt + 0.38 * response) * settings.drift
+    this.flow += (dt + 0.85 * response) * settings.flow
+  }
+
+  density(base: number) {
+    return Math.min(204, Math.round(base * (1 + this.boost * 0.35)))
+  }
+
+  disturbance(amount: number) {
+    const t = this.pulse
+    return amount * (0.72 * Math.sin(1.35 * t) + 0.28 * Math.sin(3.1 * t)) * (1 + this.boost * 0.16)
+  }
+}

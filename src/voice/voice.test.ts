@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { VoiceController, idleVoice } from './index'
-import { InterruptionGate } from './microphone'
+import { VoiceController, idleVoice, type VoiceAction, type VoiceOptions } from './index'
+import { InterruptionGate, VoiceActivity } from './microphone'
 import {
   afterWakeWord,
   chooseVoice,
@@ -9,6 +9,7 @@ import {
   phrases,
   prepareRecognition,
   skinCommand,
+  voiceCommand,
   type Recognition,
 } from './speech'
 import { defaults, type Settings } from '../settings'
@@ -34,6 +35,10 @@ class FakeASR implements Recognition {
   onerror: Recognition['onerror'] = null
   onend: Recognition['onend'] = null
   aborted = false
+  finalized = 0
+  stop() {
+    this.finalized++
+  }
   track?: MediaStreamTrack
   start(track: MediaStreamTrack) {
     this.track = track
@@ -142,7 +147,8 @@ class FakeAudio {
   }
 }
 
-function scope(t: TestContext, overrides: Partial<Settings> = {}) {
+function scope(t: TestContext, overrides: Partial<Settings> = {}, options: Partial<VoiceOptions> = {}) {
+  const actions: VoiceAction[] = []
   const settings = { ...defaults, voice: true, ...overrides }
   const sent: string[] = []
   const fallbacks: string[] = []
@@ -173,7 +179,9 @@ function scope(t: TestContext, overrides: Partial<Settings> = {}) {
     isSecureContext: true,
     SpeechRecognition: FakeASR,
     speechSynthesis: synth,
-    SpeechSynthesisUtterance: class {},
+    SpeechSynthesisUtterance: class {
+      constructor(public text: string) {}
+    },
   })
   const mediaDevices = {
     getUserMedia: async (constraints: MediaStreamConstraints) => {
@@ -199,6 +207,7 @@ function scope(t: TestContext, overrides: Partial<Settings> = {}) {
     })
   }
   const controller = new VoiceController({
+    command: (action) => actions.push(action),
     settings: () => settings,
     fallback: (message) => fallbacks.push(message),
     send: (text) => {
@@ -210,8 +219,10 @@ function scope(t: TestContext, overrides: Partial<Settings> = {}) {
     update: (next) => {
       state.current = next
     },
+    ...options,
   })
   return {
+    actions,
     controller,
     settings,
     sent,
@@ -485,9 +496,12 @@ test('local RMS interrupts playback and stops its track without sending a transc
   assert.equal(flags.requests, 0)
   beginLine(lines[0])
   await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(state.current.wave, 'simulated')
+  assert.equal(state.current.wave, 'live')
   assert.equal(flags.requests, 1)
   FakeAudio.amplitude = 48
+  const wave = new Uint8Array(16)
+  controller.samples(wave)
+  assert.ok(wave.every((byte) => byte === 176))
   for (let i = 0; i < 20 && !flags.stopped; i++) await new Promise((resolve) => setTimeout(resolve, 35))
   assert.equal(flags.stopped, true)
   assert.equal(FakeAudio.closed, 1)
@@ -589,4 +603,372 @@ test('disabling interruption or voice stops an active monitor', async (t) => {
   assert.equal(flags.stopped, true)
   assert.equal(state.current.phase, 'idle')
   assert.equal(flags.cancelled, 1)
+})
+
+const streaming = { autoRead: true, streamRead: true }
+
+async function endLine(line: SpeechSynthesisUtterance) {
+  line.onend?.({} as SpeechSynthesisEvent)
+  await new Promise((resolve) => setImmediate(resolve))
+}
+
+test('stream emits complete sentences, serializes playback and uses the final tail only once', async (t) => {
+  const { controller, lines, state, flags } = scope(t, streaming)
+  controller.beginStream()
+  controller.stream('这是一')
+  assert.equal(lines.length, 0)
+  controller.stream('句。下一句。候选')
+  assert.deepEqual(
+    lines.map((line) => line.text),
+    ['这是一句。'],
+  )
+  controller.finish('这是一句。下一句。最终版本')
+  controller.finish('这是一句。下一句。最终版本')
+  await endLine(lines[0])
+  assert.equal(lines[1].text, '下一句。')
+  await endLine(lines[1])
+  assert.equal(lines[2].text, '最终版本')
+  await endLine(lines[2])
+  assert.equal(state.current.phase, 'idle')
+  assert.equal(flags.cancelled, 0)
+  assert.equal(lines.length, 3)
+})
+
+test('stream finishes a short unpunctuated reply and never starts a second copy', async (t) => {
+  const { controller, lines, state } = scope(t, streaming)
+  controller.stream('partial')
+  controller.finish('partial phrase')
+  await endLine(lines[0])
+  controller.finish('partial phrase')
+  assert.deepEqual(
+    lines.map((line) => line.text),
+    ['partial phrase'],
+  )
+  assert.equal(state.current.phase, 'idle')
+  controller.stream('Next.')
+  await endLine(lines[1])
+  assert.equal(state.current.wave, 'none')
+  controller.finish('Next.')
+  assert.equal(state.current.phase, 'idle')
+  assert.equal(lines.length, 2)
+})
+
+test('a revised spoken prefix or empty final immediately cancels the old voice', (t) => {
+  const { controller, lines, flags } = scope(t, streaming)
+  controller.beginStream()
+  controller.stream('One. Two.')
+  controller.finish('Different.')
+  assert.equal(flags.cancelled, 1)
+  controller.stream('late.')
+  controller.beginStream()
+  controller.stream('Three.')
+  controller.finish('')
+  assert.equal(flags.cancelled, 2)
+  assert.deepEqual(
+    lines.map((line) => line.text),
+    ['One.', 'Three.'],
+  )
+})
+
+test('manual stop, blur and explicit cancellation discard all queued and late deltas', async (t) => {
+  const { controller, lines, win, flags } = scope(t, streaming)
+  for (const stop of [
+    controller.stop,
+    () => win.dispatchEvent(new Event('blur')),
+    () => controller.cancelStream(),
+  ]) {
+    controller.beginStream()
+    controller.stream('Start. Do not speak.')
+    const old = lines.at(-1)!
+    stop()
+    controller.stream('Late.')
+    controller.finish('Start. Do not speak. Late.')
+    await endLine(old)
+  }
+  assert.deepEqual(
+    lines.map((line) => line.text),
+    ['Start.', 'Start.', 'Start.'],
+  )
+  assert.equal(flags.cancelled, 3)
+})
+
+test('stream consent is independent from completed-reply and cloud permissions', (t) => {
+  const { controller, lines, settings, flags } = scope(t, { autoRead: true })
+  controller.beginStream()
+  controller.stream('No streaming.')
+  controller.finish('No streaming.')
+  assert.equal(lines.length, 0)
+  controller.reply('Completed only.')
+  assert.equal(lines[0].text, 'Completed only.')
+  settings.streamRead = true
+  controller.sync()
+  controller.beginStream()
+  controller.stream('Granted. Extra.')
+  settings.streamRead = false
+  controller.sync()
+  assert.equal(flags.cancelled, 2)
+  controller.finish('Granted. Extra.')
+  assert.deepEqual(
+    lines.map((line) => line.text),
+    ['Completed only.', 'Granted.'],
+  )
+})
+
+test('cancelling an old stream cannot abort a new microphone or pending confirmation', async (t) => {
+  const { controller, state, lines, sent } = scope(t, streaming)
+  controller.beginStream()
+  controller.stream('Playing.')
+  await controller.start()
+  controller.cancelStream()
+  assert.equal(state.current.phase, 'listening')
+  FakeASR.last.say('new text')
+  controller.stream('late.')
+  controller.finish('Playing. late.')
+  assert.equal(state.current.phase, 'confirm')
+  assert.equal(lines.length, 1)
+  assert.equal(sent.length, 0)
+})
+
+test('stream gap releases its interruption mic, a subsequent segment can play once', async (t) => {
+  const { controller, flags, lines, state } = scope(t, { ...streaming, bargeIn: true })
+  controller.beginStream()
+  controller.stream('Part one.')
+  beginLine(lines[0])
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(state.current.wave, 'live')
+  await endLine(lines[0])
+  assert.equal(flags.stopped, true)
+  assert.equal(state.current.wave, 'none')
+  controller.stream(' Part two.')
+  controller.finish('Part one. Part two.')
+  await endLine(lines[1])
+  assert.equal(lines.length, 2)
+  assert.equal(state.current.phase, 'idle')
+})
+
+test('stream never plays an out-of-bounds tail or a cancelled bridge response', async (t) => {
+  let resolve!: (blob: Blob) => void
+  let signal: AbortSignal | undefined
+  const { controller, state, flags } = scope(
+    t,
+    { ...streaming, tts: 'bridge' },
+    {
+      bridge: async (_text, options) => {
+        signal = options.signal
+        return new Promise((r) => {
+          resolve = r
+        })
+      },
+    },
+  )
+  controller.beginStream()
+  controller.stream('First sentence.')
+  controller.stream('x'.repeat(65536))
+  assert.equal(signal?.aborted, true)
+  resolve(new Blob(['fake']))
+  await new Promise((r) => setImmediate(r))
+  assert.equal(state.current.phase, 'idle')
+  assert.equal(flags.spoken, 0)
+})
+
+test('VAD needs sustained speech before the configured period of silence', () => {
+  const detector = new VoiceActivity(0.08, 600)
+  assert.equal(detector.push(0, 1000), false)
+  assert.equal(detector.push(0.3, 1040), false)
+  assert.equal(detector.push(0, 2000), false)
+  for (const now of [2040, 2080, 2120]) assert.equal(detector.push(0.09, now), false)
+  assert.equal(detector.push(0.06, 2719), false)
+  assert.equal(detector.push(0.06, 2720), true)
+})
+
+test('VAD releases the input after speech, preserving a late final ASR result', async (t) => {
+  const { controller, state, flags } = scope(t, {
+    sound: false,
+    vad: true,
+    vadSilence: 400,
+    vadThreshold: 0.05,
+  })
+  await controller.start()
+  const recognition = FakeASR.last
+  FakeAudio.amplitude = 30
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  FakeAudio.amplitude = 0
+  for (let i = 0; i < 30 && !flags.stopped; i++) await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(flags.stopped, true)
+  assert.equal(recognition.finalized, 1)
+  recognition.say('synthetic')
+  assert.equal(state.current.draft, 'synthetic')
+  assert.equal(state.current.phase, 'confirm')
+})
+
+async function interrupt(lines: SpeechSynthesisUtterance[], flags: { cancelled: number }) {
+  beginLine(lines.at(-1)!)
+  FakeAudio.amplitude = 48
+  for (let i = 0; i < 30 && !flags.cancelled; i++) await new Promise((resolve) => setTimeout(resolve, 30))
+  FakeAudio.amplitude = 0
+  assert.equal(flags.cancelled, 1)
+}
+
+test('an interruption can receive one local command but never automatically submit it', async (t) => {
+  const { controller, state, lines, flags, sent } = scope(t, {
+    ...streaming,
+    bargeIn: true,
+    listenAfterBreak: true,
+    autoSend: true,
+    cloudAsr: true,
+    sound: true,
+  })
+  controller.beginStream()
+  controller.stream('Partial. Pending.')
+  await interrupt(lines, flags)
+  for (let i = 0; i < 20 && state.current.phase !== 'listening'; i++)
+    await new Promise((r) => setTimeout(r, 20))
+  assert.equal(state.current.phase, 'listening')
+  assert.equal(FakeAudio.chirps, 1)
+  assert.equal(FakeASR.last.processLocally, true)
+  controller.stream('Another delta.')
+  FakeASR.last.say('review this')
+  controller.finish('Partial. Pending. Another delta.')
+  assert.equal(lines.length, 1)
+  assert.equal(sent.length, 0)
+  assert.equal(state.current.phase, 'confirm')
+  await controller.confirm()
+  assert.deepEqual(sent, ['review this'])
+})
+
+test('an unavailable local pack cannot send interruption audio to a cloud recognizer', async (t) => {
+  const { controller, state, win, flags, lines } = scope(t, {
+    bargeIn: true,
+    listenAfterBreak: true,
+    cloudAsr: true,
+    sound: false,
+  })
+  win.SpeechRecognition = class extends FakeASR {
+    static status = 'unavailable'
+  }
+  controller.preview()
+  await interrupt(lines, flags)
+  assert.equal(flags.requests, 1)
+  assert.equal(state.current.phase, 'error')
+  assert.match(state.current.message, /已打断/)
+})
+
+test('UI voice commands always route to host callbacks rather than transcription submission', async (t) => {
+  const { controller, sent, actions } = scope(t, { autoSend: true })
+  for (const command of [
+    '向上滚动',
+    'Scroll down.',
+    '回到顶部',
+    '滚动到底部',
+    '发送上屏草稿',
+    '清空当前会话',
+  ]) {
+    await controller.start()
+    FakeASR.last.say(command)
+  }
+  assert.deepEqual(actions, ['scrollUp', 'scrollDown', 'top', 'bottom', 'sendDraft', 'clear'])
+  assert.equal(voiceCommand('请解释清空当前会话是什么意思'), undefined)
+  assert.equal(voiceCommand('send the draft'), 'sendDraft')
+  assert.deepEqual(sent, [])
+})
+
+test('web mode ignores auto-send and fills the composer only after confirmation', async (t) => {
+  const { controller, state, sent } = scope(t, { autoSend: true }, { web: true })
+  await controller.start()
+  FakeASR.last.say('test web draft')
+  assert.equal(state.current.phase, 'confirm')
+  assert.match(state.current.message, /填入网页输入框/)
+  assert.deepEqual(sent, [])
+  await controller.confirm()
+  assert.deepEqual(sent, ['test web draft'])
+  assert.match(state.current.message, /尚未发送/)
+})
+
+test('a false interruption cannot execute even a local action before confirmation', async (t) => {
+  let interrupted = 0
+  const { controller, lines, flags, settings, state, sent, actions } = scope(
+    t,
+    {
+      bargeIn: true,
+      listenAfterBreak: true,
+      sound: false,
+      autoSend: true,
+    },
+    {
+      interrupted: () => {
+        interrupted++
+      },
+    },
+  )
+  controller.preview()
+  await interrupt(lines, flags)
+  FakeASR.last.say('关闭 HUD')
+  assert.equal(interrupted, 1)
+  assert.equal(state.current.reviewAction, true)
+  assert.equal(settings.hud, true)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(actions, [])
+  await controller.confirm()
+  assert.equal(settings.hud, false)
+  assert.deepEqual(sent, [])
+})
+
+test('a pending post-interruption host action cannot survive blur', async (t) => {
+  const { controller, lines, flags, state, sent, actions, win } = scope(t, {
+    bargeIn: true,
+    listenAfterBreak: true,
+    sound: false,
+    autoSend: true,
+  })
+  controller.preview()
+  await interrupt(lines, flags)
+  FakeASR.last.say('清空当前会话')
+  assert.equal(state.current.reviewAction, true)
+  assert.deepEqual(actions, [])
+  win.dispatchEvent(new Event('blur'))
+  await controller.confirm()
+  assert.deepEqual(actions, [])
+  assert.deepEqual(sent, [])
+})
+
+test('web mode cannot invoke an external bridge even if one was injected', (t) => {
+  let bridgeCalls = 0
+  const { controller, state } = scope(
+    t,
+    { tts: 'bridge' },
+    {
+      web: true,
+      bridge: async () => {
+        bridgeCalls++
+        return new Blob(['fake'])
+      },
+    },
+  )
+  controller.preview()
+  assert.equal(bridgeCalls, 0)
+  assert.equal(state.current.phase, 'error')
+})
+
+test('streaming never stacks microphone prompts or keeps a late grant', async (t) => {
+  const { controller, mediaDevices, stream, flags, lines } = scope(t, { ...streaming, bargeIn: true })
+  let resolve!: () => void
+  const permission = new Promise<void>((grant) => {
+    resolve = grant
+  })
+  mediaDevices.getUserMedia = async () => {
+    flags.requests++
+    await permission
+    return stream
+  }
+  controller.beginStream()
+  controller.stream('One. Two.')
+  beginLine(lines[0])
+  await endLine(lines[0])
+  beginLine(lines[1])
+  assert.equal(flags.requests, 1)
+  resolve()
+  await new Promise((r) => setImmediate(r))
+  assert.equal(flags.stopped, true)
+  controller.stop()
+  assert.equal(flags.requests, 1)
 })

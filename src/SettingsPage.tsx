@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { bounds, cinema, performanceMode, shortcut, type Settings, encode, restore } from './settings'
+import { bounds, cinema, ultra, performanceMode, shortcut, type Settings, encode, restore } from './settings'
 import { useConsent } from './consent'
 import type { Props } from './Panel'
 type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
@@ -7,6 +7,8 @@ const effects: [Flag, string][] = [
   ['hud', 'HUD 背景'],
   ['panel', '悬浮面板'],
   ['diagnostics', '独立仪表面板'],
+  ['grouped', '组合拖动面板'],
+  ['ghost', '闲置面板半隐'],
   ['adaptive', '空闲自动降帧'],
   ['sound', '本地提示与扫描音'],
   ['effects', '特效总开关'],
@@ -23,6 +25,13 @@ const effects: [Flag, string][] = [
   ['simulatedMeters', '模拟仪表'],
 ]
 const sliders = {
+  depth: '动态景深',
+  ripple: '三维扰动',
+  focusGlow: '扫描焦点',
+  streamBoost: '回复联动',
+  snap: '吸附距离 · px',
+  vadThreshold: '发声阈值 · RMS',
+  vadSilence: '静音端点 · ms',
   wakeSensitivity: '唤醒灵敏度',
   spin: '反应堆转速',
   drift: '粒子速度',
@@ -74,10 +83,21 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
           const yes = e.currentTarget.checked
           if (
             yes &&
-            (k === 'cloudTts' || k === 'cloudAsr' || k === 'autoRead' || k === 'autoSend' || k === 'bargeIn')
+            (k === 'cloudTts' ||
+              k === 'cloudAsr' ||
+              k === 'autoRead' ||
+              k === 'autoSend' ||
+              k === 'bargeIn' ||
+              k === 'streamRead' ||
+              k === 'listenAfterBreak' ||
+              k === 'pageAccess')
           ) {
             consent.ask(k, () => {
-              if (r.snapshot().settings.voice) r.patch({ [k]: true })
+              if (
+                r.snapshot().settings.voice ||
+                (k === 'pageAccess' && r.web && r.snapshot().settings.enabled)
+              )
+                r.patch({ [k]: true })
             })
           } else r.patch({ [k]: yes })
         }}
@@ -89,7 +109,9 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
     return (
       <label key={k} className="jv-slide">
         {sliders[k]}
-        <output>{s[k].toFixed(k === 'density' ? 0 : 2)}</output>
+        <output>
+          {s[k].toFixed(['snap', 'density', 'vadSilence'].includes(k) ? 0 : k === 'vadThreshold' ? 3 : 2)}
+        </output>
         <input
           type="range"
           value={s[k]}
@@ -130,14 +152,27 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
       <header>
         <div>
           <small>J.A.R.V.I.S. &nbsp; / &nbsp; 01</small>
-          <h2>全息界面</h2>
+          <h2>{r.web ? '网页全息叠加' : '全息界面'}</h2>
         </div>
         {toggle('enabled', '启用皮肤')}
       </header>
+      {r.web && (
+        <section>
+          <div className="jv-line">
+            <h3>页面适配</h3>
+            {toggle('pageAccess', '允许当前页面适配', !s.enabled)}
+          </div>
+          <p>
+            {['chatgpt.com', 'chat.openai.com'].includes(location.hostname) ? 'ChatGPT' : '通用语义标签'} ·
+            默认仅叠加。授权后只跟踪接下来新一轮的助手消息，朗读还需单独开启。切换页面地址后请重新授权。网页结构不匹配时请手动操作。
+          </p>
+        </section>
+      )}
       <section>
         <div className="jv-line">
           <h3>外观与动效</h3>
           <button onClick={() => r.patch(cinema)}>电影模式</button>
+          <button onClick={() => r.patch(ultra)}>超感模式</button>
           <button onClick={() => r.patch(performanceMode)}>性能模式</button>
         </div>
         <p>性能模式保留静态网格。特效关闭时，三维、粒子、扫线、光晕和交互动效暂停。</p>
@@ -145,6 +180,11 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
         <div className="jv-grid jv-ranges">
           {(
             [
+              'depth',
+              'ripple',
+              'focusGlow',
+              'streamBoost',
+              'snap',
               'intensity',
               'density',
               'scanSpeed',
@@ -177,16 +217,25 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
           <h3>语音交互</h3>
           {toggle('voice', '本次启用', !s.enabled)}
         </div>
-        <p>
-          DSH 原生输入由宿主管理。请先指定 SenseVoice 本地模型，自动模式可能使用云端。皮肤不会替你开始录音。
-        </p>
-        <button
-          onClick={() => {
-            if (!r.openNative()) setHint('请在 DSH 插件管理中查找「语音输入」。')
-          }}
-        >
-          前往 DSH 原生语音
-        </button>
+        {r.web ? (
+          <p>
+            网页输入须逐条确认。请只在信任的页面使用麦克风。扩展不会请求自动发送，也不会访问网站内部接口。
+          </p>
+        ) : (
+          <>
+            <p>
+              DSH 原生输入由宿主管理。请先指定 SenseVoice
+              本地模型，自动模式可能使用云端。皮肤不会替你开始录音。
+            </p>
+            <button
+              onClick={() => {
+                if (!r.openNative()) setHint('请在 DSH 插件管理中查找「语音输入」。')
+              }}
+            >
+              前往 DSH 原生语音
+            </button>
+          </>
+        )}
         {s.voice && (
           <>
             <div className="jv-grid">
@@ -213,18 +262,25 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
                   }}
                 >
                   <option value="system">系统优选</option>
-                  <option value="bridge" disabled={!r.hasBridge()}>
-                    本地桥接{r.hasBridge() ? '' : '（未接入）'}
-                  </option>
+                  {!r.web && (
+                    <option value="bridge" disabled={!r.hasBridge()}>
+                      本地桥接{r.hasBridge() ? '' : '（未接入）'}
+                    </option>
+                  )}
                 </select>
               </label>
               {slide('wakeSensitivity')}
               {toggle('noiseSuppression', '麦克风降噪')}
+              {toggle('vad', '语音端点检测')}
+              {slide('vadThreshold')}
+              {slide('vadSilence')}
               {toggle('bargeIn', '说话打断朗读')}
+              {toggle('listenAfterBreak', '打断后本地听写', !s.bargeIn)}
               {slide('rate')}
               {slide('volume')}
-              {toggle('autoRead', '自动读出完成的回复')}
-              {toggle('autoSend', '跳过确认并自动发送')}
+              {toggle('autoRead', '自动朗读新回复', r.web && !s.pageAccess)}
+              {toggle('streamRead', '边生成边朗读', !s.autoRead)}
+              {!r.web && toggle('autoSend', '跳过确认并自动发送')}
             </div>
             {s.tts === 'system' && (
               <label className="jv-line">
@@ -244,11 +300,11 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
               </label>
             )}
             <p>
-              灵敏度越高，触发唤醒所需置信度越低。降噪取决于浏览器。打断仅在播报中检测音量，不自动听写。普通语音默认先核对再发送。自动发送可触发
-              DSH 工具操作。唤醒只在前台按次启动，失焦或切换会话即停止。
+              灵敏度越高，唤醒所需置信度越低。发声阈值越高，越不易被噪音触发。端点检测在说话后持续静音时提前收音。打断后请等提示再说下一句。只在前台按次启动，失焦即停止。
+              {r.web ? '页面适配关闭时仍可控制皮肤。' : '自动发送可能触发 DSH 工具操作。'}
             </p>
             <button onClick={() => r.voice.preview()}>试听</button>
-            <button onClick={r.voice.stop}>停止</button>
+            <button onClick={r.stop}>停止</button>
             <button onClick={() => consent.ask('install', () => void r.voice.installLanguage())}>
               准备本地语言包（可能联网）
             </button>
