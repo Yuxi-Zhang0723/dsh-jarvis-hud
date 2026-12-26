@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
 import { EventEmitter, getEventListeners } from 'node:events'
-import { win32 } from 'node:path'
 import { PassThrough } from 'node:stream'
 import test, { type TestContext } from 'node:test'
 import { windowsSpeech } from '../src/nativeWindows'
@@ -155,7 +154,27 @@ test('fixed PowerShell program, reduced environment and stdin-only synthesis nor
   assert.equal(proc.options.shell, false)
   assert.equal(proc.options.windowsHide, true)
   assert.deepEqual(proc.options.stdio, ['pipe', 'pipe', 'ignore'])
-  assert.deepEqual(Object.keys(proc.options.env!).sort(), ['PATH', 'SystemRoot', 'WINDIR'])
+  const env = proc.options.env!
+  assert.equal(env.PSModulePath, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules')
+  const allowed = [
+    'SystemRoot',
+    'WINDIR',
+    'SystemDrive',
+    'PATH',
+    'PATHEXT',
+    'PSModulePath',
+    'ComSpec',
+    'TEMP',
+    'TMP',
+    'USERPROFILE',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'ProgramData',
+    'ProgramFiles',
+  ]
+  assert.ok(Object.keys(env).every((k) => allowed.includes(k)))
+  assert.equal(env.SystemDrive, 'C:')
+  for (const key of allowed.slice(7)) if (env[key]) assert.match(env[key]!, /^[a-z]:\\/i)
   assert.deepEqual(proc.args.slice(0, 4), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command'])
   assert.match(proc.args.at(-1)!, /SetOutputToWaveStream/)
   assert.doesNotMatch(
@@ -244,31 +263,9 @@ test('other platforms remain inactive', { skip: windows }, async (t) => {
 
 test(
   'real Windows System.Speech status and in-memory round trip when language packs are installed',
-  { skip: !windows, timeout: 110000 },
+  { skip: !windows, timeout: 125000 },
   async (t) => {
-    const root = process.env.SystemRoot!
-    const probe = childProcess.spawnSync(
-      win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      [
-        '-NoLogo',
-        '-NonInteractive',
-        '-NoProfile',
-        '-Command',
-        "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech",
-      ],
-      {
-        shell: false,
-        windowsHide: true,
-        timeout: 15000,
-        stdio: 'ignore',
-        env: { SystemRoot: root, WINDIR: root },
-      },
-    )
     const response = await windowsSpeech('status', {}, signal())
-    if (probe.status !== 0 && response.status === 503) {
-      t.skip('Windows PowerShell or System.Speech not installed on this image')
-      return
-    }
     assert.equal(response.status, 200)
     const status = (await response.json()) as { asr: string[]; tts: string[] }
     assert.ok(Array.isArray(status.tts) && Array.isArray(status.asr))

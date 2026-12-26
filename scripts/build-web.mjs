@@ -26,6 +26,7 @@ async function bundle(entry) {
     minify: true,
     loader: { '.css': 'text' },
     define: {
+      __JV_BROWSER_ONLY__: 'true',
       'process.env.NODE_ENV': '"production"',
       'window.__THREE__': '__jarvisThreeMarker',
       __THREE_DEVTOOLS__: 'undefined',
@@ -47,6 +48,10 @@ async function bundle(entry) {
   ok(
     file && output.outputFiles.length === 1 && !/\bimport\s*\(/.test(file.text),
     'Browser build must be self-contained',
+  )
+  ok(
+    !/jarvis-hud\/windows\/|X-Jarvis-Voice|System\.Speech/i.test(file.text),
+    'No desktop route in website bundles',
   )
   return file
 }

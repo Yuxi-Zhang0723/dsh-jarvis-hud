@@ -17,7 +17,11 @@ const ui = await build({
   entryPoints: ['src/client.tsx'],
   platform: 'browser',
   format: 'cjs',
-  define: { 'window.__THREE__': '__jarvisThreeMarker', __THREE_DEVTOOLS__: 'undefined' },
+  define: {
+    __JV_BROWSER_ONLY__: 'false',
+    'window.__THREE__': '__jarvisThreeMarker',
+    __THREE_DEVTOOLS__: 'undefined',
+  },
   external: ['react', 'react-dom'],
   jsx: 'transform',
   minify: true,

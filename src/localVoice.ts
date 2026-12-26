@@ -1,6 +1,9 @@
 import type { Settings } from './settings'
 import type { VoiceOptions } from './voice'
 
+// Compile the DSH carrier out of both website bundles. Direct TypeScript
+// tests use an explicit desktop predicate without a bundler.
+declare const __JV_BROWSER_ONLY__: boolean
 export type PairStatus = {
   asr: 'whisper.cpp' | 'faster-whisper' | 'sensevoice' | 'windows' | null
   tts: 'piper' | 'windows' | null
@@ -53,20 +56,19 @@ export function localVoice(
     payload: object,
     signal: AbortSignal,
   ) {
-    const internal = native
+    const internal = typeof __JV_BROWSER_ONLY__ !== 'undefined' && __JV_BROWSER_ONLY__ ? false : native
     if (signal.aborted || (internal ? !desktop?.() || path.startsWith('remote/') : !secret)) throw abort()
     const grant = lifetime.signal
     const ctrl = new AbortController()
     const cancel = () => ctrl.abort()
     grant.addEventListener('abort', cancel)
     signal.addEventListener('abort', cancel)
-    const timeout = setTimeout(cancel, path === 'status' ? (internal ? 15000 : 4500) : 90000)
+    const timeout = setTimeout(cancel, path === 'status' ? (internal ? 30000 : 4500) : 90000)
     try {
       // Two mutually exclusive transports. The Windows package only uses
       // the authenticated, same-origin DSH Desktop carrier. The optional
       // external companion requires its own explicit pairing and consent.
-      const endpoint = internal ? '/api/jarvis-hud/windows/' + path : loopback + '/v1/' + path
-      const res = await fetch(endpoint, {
+      const res = await fetch(internal ? '/api/jarvis-hud/windows/' + path : loopback + '/v1/' + path, {
         method: 'POST',
         mode: internal ? 'same-origin' : 'cors',
         redirect: 'error',

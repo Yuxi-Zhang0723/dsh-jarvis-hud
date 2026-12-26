@@ -251,6 +251,30 @@ function decode(path: Operation, data: Buffer): Response {
 
 function run(path: Operation, input: string, root: string, signal: AbortSignal): Promise<Response> {
   const directory = win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0')
+  // .NET / Windows PowerShell can block during a cold start with an empty
+  // profile or temp directory. Allow only the local OS path variables needed
+  // for startup. No environment dumps or user module search paths.
+  const env: NodeJS.ProcessEnv = {
+    SystemRoot: root,
+    WINDIR: root,
+    SystemDrive: root.slice(0, 2),
+    PATH: [directory, win32.join(root, 'System32')].join(';'),
+    PATHEXT: '.COM;.EXE;.BAT;.CMD',
+    PSModulePath: win32.join(directory, 'Modules'),
+    ComSpec: win32.join(root, 'System32', 'cmd.exe'),
+  }
+  for (const key of [
+    'TEMP',
+    'TMP',
+    'USERPROFILE',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'ProgramData',
+    'ProgramFiles',
+  ]) {
+    const value = process.env[key]
+    if (value && /^[a-z]:\\/i.test(value) && !/[;\x00-\x1f]/.test(value)) env[key] = value
+  }
   // Do not inherit provider keys, environment hooks, user PATH or the DSH cwd.
   const proc = childProcess.spawn(
     win32.join(directory, 'powershell.exe'),
@@ -260,7 +284,7 @@ function run(path: Operation, input: string, root: string, signal: AbortSignal):
       windowsHide: true,
       cwd: directory,
       stdio: ['pipe', 'pipe', 'ignore'],
-      env: { SystemRoot: root, WINDIR: root, PATH: [directory, win32.join(root, 'System32')].join(';') },
+      env,
     },
   )
   return new Promise((resolve) => {
@@ -269,7 +293,7 @@ function run(path: Operation, input: string, root: string, signal: AbortSignal):
     let size = 0,
       settled = false
     const abort = () => finish(499)
-    const timer = setTimeout(() => finish(504), path === 'status' ? 12000 : 45000)
+    const timer = setTimeout(() => finish(504), path === 'status' ? 25000 : 45000)
     function finish(code?: Failure) {
       if (settled) return
       settled = true
