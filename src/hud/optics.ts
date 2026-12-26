@@ -4,7 +4,7 @@ import type { Motion } from './animation'
 
 type Surface = CanvasRenderingContext2D
 const tau = 2 * Math.PI
-const accent = (light: boolean) => (light ? '#006284' : '#29efff')
+const accent = (light: boolean) => (light ? '#006284' : '#62d5ff')
 const amber = (light: boolean) => (light ? '#ae5200' : '#ff9522')
 
 export function polyline(ctx: Surface, pts: Trace, colour: string, width = 1) {
@@ -124,7 +124,7 @@ export function depthRings(ctx: Surface, view: View, settings: Settings, clock: 
   const { side } = view
   if (!settings.depth || side < 180) return
   ctx.save()
-  ctx.globalAlpha = Math.min(1, settings.depth * (0.68 + clock.boost * 0.13))
+  ctx.globalAlpha = Math.min(1, settings.depth * (0.68 + clock.boost * 0.13)) * clock.quality
   ctx.scale(side / 500, side / 500)
   const v = clock.spin
   const shift = settings.depth * 3.5
@@ -169,23 +169,81 @@ export function depthRings(ctx: Surface, view: View, settings: Settings, clock: 
   ctx.restore()
 }
 
+// Fixed noise table. Only the luminous line is displaced, never the page
+// or the user's text, and no image or pixel data is sampled.
+const grain = Array.from({ length: 256 }, (_, i) => {
+  const value = Math.sin(62.351 * i + 0.42) * 3729.65
+  return value - Math.floor(value)
+})
+
+function beamEdge(ctx: Surface, view: View, y: number, clock: Motion, settings: Settings, flash: boolean) {
+  const { w, light, floating } = view
+  const { quality } = clock
+  const ink = accent(light)
+  const interference = settings.interference * quality * (floating ? 0.36 : 1)
+  const weight = floating ? (flash ? 0.18 : 0.06) : flash ? 0.75 : 0.22
+  const stroke = light ? ink : '#c4edff'
+  const seed = Math.floor(clock.time * settings.scanSpeed * 12)
+  ctx.save()
+  // Multiple trailing reflections with exponentially decreasing luminance.
+  if (settings.scanEcho > 0) {
+    const n = quality < 0.55 ? 1 : quality < 0.76 ? 2 : 3
+    const step = (flash ? 6 : 3.5) * (0.75 + 0.35 * settings.scanEcho)
+    for (let j = 1; j <= n; j++) {
+      ctx.globalAlpha = Math.min(0.45, weight * settings.scanEcho * 0.64 * Math.exp(-0.6 * j))
+      ctx.fillStyle = ink
+      ctx.fillRect(0, y - j * step, w, 0.74)
+    }
+  }
+  ctx.globalAlpha = weight
+  ctx.fillStyle = stroke
+  if (!interference || quality < 0.46) {
+    ctx.fillRect(0, y, w, flash ? 1.25 : 0.82)
+  } else {
+    const count = Math.min(Math.ceil(w / 15), Math.ceil(98 * quality))
+    ctx.beginPath()
+    ctx.moveTo(0, y)
+    for (let i = 1; i <= count; i++) {
+      const x = (w * i) / count
+      const phase = 0.45 * i - 0.62 * clock.time * settings.scanSpeed
+      const jitter = grain[(i + seed) & 255]! - 0.5
+      const shift = interference * (Math.sin(phase) * 0.65 + jitter * 1.5)
+      ctx.lineTo(x, y + shift)
+    }
+    ctx.strokeStyle = stroke
+    ctx.lineWidth = flash ? 1.25 : 0.82
+    ctx.stroke()
+    // Sparse horizontal fragments, constrained to the sweep's trailing edge.
+    ctx.fillStyle = ink
+    for (let j = 0; j < count * 0.82; j++) {
+      const index = (seed * 7 + 3 * j) & 255
+      const p = grain[index]!
+      const d = grain[(index + 1) & 255]!
+      const intensity = grain[(index + 2) & 255]!
+      ctx.globalAlpha = Math.min(0.4, weight * interference * (1 - d) * 0.57)
+      ctx.fillRect(w * p, y - 3 - d * (flash ? 30 : 16), (1 + intensity ** 6 * 30) * interference, 0.85)
+    }
+  }
+  ctx.restore()
+}
+
 /** No pointer tracking. A symmetric pair of brackets follows the intersections
  * of the scan plane with the circular gauge, or the page margins in overlay mode. */
-export function sweep(ctx: Surface, view: View, settings: Settings, time: number, scan: number) {
+export function sweep(ctx: Surface, view: View, settings: Settings, clock: Motion, scan: number) {
   const { w, h, cx, cy, side, light, floating } = view
   const flash = scan >= 0 && scan <= 1
   if (!settings.scanlines && !flash) return
-  const fraction = flash ? scan : ((time * settings.scanSpeed) / 8) % 1
+  const fraction = flash ? scan : ((clock.time * settings.scanSpeed) / 8) % 1
   const trail = h * (flash ? 0.19 : 0.07)
   const y = fraction * (h + trail)
   const ink = accent(light)
   const beam = ctx.createLinearGradient(0, y - trail, 0, y)
   beam.addColorStop(0, ink + '00')
-  beam.addColorStop(1, ink + (floating ? (flash ? '0c' : '03') : flash ? '30' : '0a'))
+  beam.addColorStop(0.78, ink + (floating ? (flash ? '05' : '01') : flash ? '16' : '04'))
+  beam.addColorStop(1, ink + (floating ? (flash ? '0c' : '03') : flash ? '33' : '0d'))
   ctx.fillStyle = beam
   ctx.fillRect(0, y - trail, w, trail)
-  ctx.fillStyle = floating ? ink + (flash ? '32' : '0f') : flash ? '#b8ffffbc' : '#76f7ff2e'
-  ctx.fillRect(0, y, w, flash ? 1.5 : 0.85)
+  beamEdge(ctx, view, y, clock, settings, flash)
   const r = side * 0.525
   const height = y - cy
   const crosses = !floating && settings.reactor && Math.abs(height) < r
@@ -198,7 +256,7 @@ export function sweep(ctx: Surface, view: View, settings: Settings, time: number
     ctx.save()
     ctx.translate((crosses ? cx : w / 2) + s * offset, y)
     ctx.scale(s, 1)
-    if (settings.glow && settings.intensity) {
+    if (settings.glow && settings.intensity && clock.quality > 0.44) {
       ctx.save()
       ctx.scale(floating ? 1.45 : 3.4, 0.55)
       const corona = ctx.createRadialGradient(0, 0, 0, 0, 0, 21)
@@ -208,6 +266,18 @@ export function sweep(ctx: Surface, view: View, settings: Settings, time: number
       ctx.globalAlpha = Math.min(1, power * settings.intensity * settings.focusGlow)
       ctx.fillStyle = corona
       ctx.fillRect(-21, -21, 42, 42)
+      ctx.restore()
+    }
+    if (settings.scanEcho && !floating && clock.quality > 0.54) {
+      ctx.save()
+      ctx.globalAlpha = power * settings.scanEcho * 0.23
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 0.7
+      ctx.beginPath()
+      ctx.arc(0, 0, 15, -Math.PI * 0.39, Math.PI * 0.39)
+      ctx.stroke()
+      ctx.fillStyle = ink
+      for (let j = 0; j < 5; j++) ctx.fillRect(17 + 4 * j, -0.65, j === 0 ? 3 : 1.5, 1.3)
       ctx.restore()
     }
     ctx.globalAlpha = power

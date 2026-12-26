@@ -1,3 +1,4 @@
+import { webEntrance, type Entrance } from '../entrance'
 import type { Platform } from '../platform'
 import { answerText, fill, perform, selectors } from './sites'
 
@@ -27,7 +28,7 @@ export function pageAdapter(): Pick<Platform, 'action' | 'connect'> {
       let timer = 0,
         scheduled = 0,
         routeTimer = 0,
-        entrance: Animation | undefined
+        entrance: Entrance | undefined
       function forget(cancel = true) {
         clearTimeout(timer)
         if (cancel && started) hooks.cancelStream?.()
@@ -36,7 +37,7 @@ export function pageAdapter(): Pick<Platform, 'action' | 'connect'> {
         armedUntil = 0
         last = ''
         previous = undefined
-        entrance?.cancel()
+        entrance?.dispose()
         entrance = undefined
       }
       function reset() {
@@ -115,7 +116,7 @@ export function pageAdapter(): Pick<Platform, 'action' | 'connect'> {
         if (cancel || (readable && (!hooks.canRead() || (live && !hooks.canStream?.())))) {
           forget()
           hooks.status(allowed ? 'idle' : 'offline')
-        }
+        } else entrance?.start()
       }
       function schedule(records: MutationRecord[]) {
         if (!armedUntil || scheduled) return
@@ -152,22 +153,8 @@ export function pageAdapter(): Pick<Platform, 'action' | 'connect'> {
           armedUntil = performance.now() + 120000
           hooks.status('streaming')
           hooks.scan()
-          const s = current()
-          if (
-            s.hud &&
-            s.effects &&
-            s.motion &&
-            s.stream &&
-            !matchMedia('(prefers-reduced-motion: reduce)').matches
-          )
-            entrance = assistant.animate(
-              [
-                { textShadow: '0 0 7px #00cdec88' },
-                { textShadow: '0 0 2px #17b3d520' },
-                { textShadow: 'none' },
-              ],
-              { duration: 880 / (s.interactionSpeed * s.speed) },
-            )
+          entrance = webEntrance(current, assistant, site.text, !chatGPT)
+          entrance.start()
         }
         const running = !!document.querySelector(site.stop)
         sawStop ||= running

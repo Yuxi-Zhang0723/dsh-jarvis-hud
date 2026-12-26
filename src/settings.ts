@@ -1,5 +1,21 @@
 /** Only presentation preferences may be restored without a fresh decision. */
 export interface Settings {
+  journal: boolean
+  journalFolded: boolean
+  panelDuration: number
+  scanEcho: number
+  interference: number
+  cueStyle: 'soft' | 'clear'
+  muted: boolean
+  localReply: boolean
+  adaptiveVolume: boolean
+  rateEn: number
+  pitch: number
+  pitchEn: number
+  pause: number
+  pauseEn: number
+  wakeKey: string
+  muteKey: string
   pageAccess: boolean
   snap: number
   grouped: boolean
@@ -62,6 +78,7 @@ export interface Settings {
 }
 export const permissionsOff = {
   systemVoice: '',
+  localReply: false,
   streamRead: false,
   listenAfterBreak: false,
   voice: false,
@@ -71,7 +88,12 @@ export const permissionsOff = {
   autoSend: false,
   autoRead: false,
 }
+// Original cinematic tuning. Echo is the decay of the trailing scan, interference
+// is restrained lateral distortion. All 0..2 optics controls are unitless multipliers.
 export const cinema = {
+  scanEcho: 0.8,
+  interference: 0.35,
+  panelDuration: 230,
   depth: 1,
   ripple: 1,
   focusGlow: 1,
@@ -88,13 +110,14 @@ export const cinema = {
   replyScan: true,
   stream: true,
   simulatedMeters: true,
-  spin: 1,
+  // Slow counter-rotation and a broad breathing envelope, leaving text in focus.
+  spin: 0.74,
   drift: 1,
   flow: 1,
-  pulse: 1,
+  pulse: 0.78,
   interactionSpeed: 1,
-  intensity: 0.86,
-  density: 54,
+  intensity: 0.74,
+  density: 42,
   scanSpeed: 0.85,
   opacity: 0.82,
   speed: 1,
@@ -102,6 +125,9 @@ export const cinema = {
 }
 export const ultra = {
   ...cinema,
+  scanEcho: 1.25,
+  interference: 0.65,
+  panelDuration: 280,
   depth: 1.65,
   ripple: 1.45,
   focusGlow: 1.32,
@@ -116,6 +142,9 @@ export const ultra = {
 }
 export const performanceMode = {
   ...cinema,
+  scanEcho: 0,
+  interference: 0,
+  panelDuration: 0,
   effects: false,
   reactor: false,
   particles: false,
@@ -128,9 +157,26 @@ export const performanceMode = {
   motion: false,
   fps: 30 as const,
 }
+// Bilingual voice profiles. Rates and pitches are speech engine multipliers.
+// Sentence pauses use milliseconds. These are listening presets, never an actor's voiceprint.
+export const voiceProfiles = {
+  rate: 0.95,
+  pitch: 0.9,
+  pause: 120,
+  rateEn: 0.9,
+  pitchEn: 0.85,
+  pauseEn: 150,
+  adaptiveVolume: true,
+  volume: 0.8,
+}
+export const keyNames = ['hudKey', 'speakKey', 'wakeKey', 'muteKey'] as const
 export const defaults: Settings = {
   ...cinema,
   ...permissionsOff,
+  journal: false,
+  journalFolded: false,
+  muted: false,
+  cueStyle: 'soft',
   pageAccess: false,
   snap: 14,
   grouped: false,
@@ -149,13 +195,22 @@ export const defaults: Settings = {
   noiseSuppression: true,
   collapsed: false,
   language: 'zh-CN',
-  rate: 0.95,
-  volume: 0.8,
+  ...voiceProfiles,
   tts: 'system',
   hudKey: 'Alt+Shift+H',
   speakKey: 'Alt+Shift+J',
+  wakeKey: 'Alt+Shift+W',
+  muteKey: 'Alt+Shift+M',
 }
 export const bounds = {
+  panelDuration: [0, 600, 10],
+  scanEcho: [0, 2, 0.05],
+  interference: [0, 2, 0.05],
+  rateEn: [0.5, 2, 0.05],
+  pitch: [0.5, 1.5, 0.05],
+  pitchEn: [0.5, 1.5, 0.05],
+  pause: [0, 800, 10],
+  pauseEn: [0, 800, 10],
   depth: [0, 2, 0.05],
   ripple: [0, 2, 0.05],
   focusGlow: [0, 2, 0.05],
@@ -179,6 +234,21 @@ export const bounds = {
 } as const
 export const preferenceKey = 'dsh.jarvis.visual.v1'
 const saved = [
+  'panelDuration',
+  'journal',
+  'journalFolded',
+  'scanEcho',
+  'interference',
+  'cueStyle',
+  'muted',
+  'rateEn',
+  'pitch',
+  'pitchEn',
+  'pause',
+  'pauseEn',
+  'adaptiveVolume',
+  'wakeKey',
+  'muteKey',
   'snap',
   'grouped',
   'ghost',
@@ -256,9 +326,10 @@ export function restore(value?: string | null): Settings {
       const v = parsed[k]
       if (typeof v === 'boolean' && typeof s[k] === 'boolean') Object.assign(s, { [k]: v })
       if (k === 'language' && (v === 'zh-CN' || v === 'en-GB')) s.language = v
+      if (k === 'cueStyle' && (v === 'soft' || v === 'clear')) s.cueStyle = v
       if (k === 'fps' && (v === 30 || v === 60)) s.fps = v
       if (
-        (k === 'speakKey' || k === 'hudKey') &&
+        (k === 'speakKey' || k === 'hudKey' || k === 'muteKey' || k === 'wakeKey') &&
         typeof v === 'string' &&
         /^(?=Ctrl|Meta|Alt)(Ctrl\+)?(Meta\+)?(Alt\+)?(Shift\+)?[A-Z]$/.test(v)
       )
@@ -268,10 +339,8 @@ export function restore(value?: string | null): Settings {
         Object.assign(s, { [k]: Math.min(max, Math.max(min, k === 'density' ? Math.round(v) : v)) })
       }
     }
-    if (s.speakKey === s.hudKey) {
-      s.speakKey = defaults.speakKey
-      s.hudKey = defaults.hudKey
-    }
+    if (new Set(keyNames.map((k) => s[k])).size !== keyNames.length)
+      for (const key of keyNames) s[key] = defaults[key]
   } catch {
     /* A damaged preference never grants a permission. */
   }

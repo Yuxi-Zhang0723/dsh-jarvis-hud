@@ -114,3 +114,46 @@ test('the same response produces the same phases at different frame rates', () =
   idle.advance(4, { ...speeds, streamBoost: 2 }, true)
   assert.equal(idle.density(120), 204)
 })
+
+test('sustained pressure scales workload in steps and detail fades without changing the saved limit', () => {
+  const budget = new FrameBudget()
+  const clock = new Motion()
+  const limits = { ...auto }
+  let now = 0
+  budget.tick(now, limits)
+  for (const quality of [0.8, 0.6, 0.38]) {
+    const before = clock.quality
+    for (let i = 0; i < 6; i++) budget.tick((now += 150), limits)
+    assert.equal(budget.quality, quality)
+    clock.advance(0.05, speeds, false, budget.quality)
+    assert.ok(clock.quality < before && clock.quality > quality)
+    clock.advance(3, speeds, false, budget.quality)
+    assert.ok(Math.abs(clock.quality - quality) < 0.001)
+    assert.equal(clock.density(100), Math.round(quality * 100))
+  }
+  assert.deepEqual(limits, auto)
+  budget.tick(now + 1, { fps: 30, adaptive: false })
+  assert.equal(budget.quality, 1)
+  assert.equal(budget.fps, 30)
+})
+
+test('energy and workload respect pauses, idle state and the requested rate', () => {
+  const budget = new FrameBudget()
+  const clock = new Motion()
+  const limits = { fps: 30, adaptive: true } as const
+  budget.tick(0, limits)
+  assert.equal(budget.quality, 1)
+  budget.tick(16_000, limits)
+  assert.equal(budget.quality, 0.38)
+  budget.activity(17_000)
+  assert.equal(budget.quality, 1)
+  clock.advance(1, speeds, true)
+  const current = clock.energy(1)
+  assert.ok(current > 0 && current <= 1)
+  assert.equal(clock.energy(0), 0)
+  clock.advance(0, speeds, true, 0.38)
+  assert.equal(clock.quality, 1)
+  assert.equal(clock.energy(1), current)
+  clock.advance(0.2, { ...speeds, pulse: 0 }, true)
+  assert.equal(clock.energy(1), current)
+})

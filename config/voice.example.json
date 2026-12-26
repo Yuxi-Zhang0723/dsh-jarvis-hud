@@ -1,6 +1,9 @@
 {
   "engine": "piper",
   "modelPath": "",
+  "configPath": "",
+  "vocoderPath": "",
+  "vocoderConfigPath": "",
   "apiBase": "",
   "apiKey": "",
   "voiceId": "",

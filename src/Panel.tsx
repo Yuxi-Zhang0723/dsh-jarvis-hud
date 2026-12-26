@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { events } from './journal'
+import { scanPercent } from './simulation'
 import { useSafetyLayout } from './layout'
 import { Notice, useConsent } from './consent'
 import type { Runtime } from './runtime'
@@ -6,6 +8,9 @@ import { cinema, ultra, performanceMode } from './settings'
 export type Props = { runtime: Runtime; state: ReturnType<Runtime['snapshot']> }
 const labels = { offline: '未连接会话', idle: '等待输入', busy: '处理中', streaming: '正在回复' }
 const paths = {
+  muted: 'M3 9h4l5-4v14l-5-4H3zM16 9l6 6M22 9l-6 6',
+  speaker: 'M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12',
+  journal: 'M3 5h18v14H3zM7 9h2m3 0h5M7 13h2m3 0h5',
   menu: 'M3 6h12m4 0h2M3 18h2m4 0h12M3 12h4m4 0h10M15 4v4M7 16v4M9 10v4',
   fold: 'M5 12h14',
   close: 'M5 5l14 14M5 19L19 5',
@@ -70,10 +75,7 @@ export function Panel(props: Props) {
   const [expanded, setExpanded] = useState(false)
   const active = !['idle', 'error'].includes(v.phase)
   const folded = !active && v.phase !== 'error' && (s.collapsed || (narrow && !expanded))
-  const pct =
-    s.effects && s.motion && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      ? Math.floor(((time.getTime() / 1000) * s.speed * s.scanSpeed) % 100)
-      : 64
+  const pct = scanPercent(s, time.getTime())
   useEffect(() => {
     const resize = () => setNarrow(innerWidth < 1120)
     window.addEventListener('resize', resize)
@@ -114,6 +116,7 @@ export function Panel(props: Props) {
       {v.phase === 'confirm' && consent.dialog}
       <aside
         data-jv-panel="console"
+        data-live={active || undefined}
         data-ghost={(s.ghost && !active) || undefined}
         className={'jv jv-panel' + (folded ? ' jv-mini' : '')}
         aria-label="J.A.R.V.I.S. 状态"
@@ -129,6 +132,10 @@ export function Panel(props: Props) {
               <div className="jv-grip" title="拖动面板，双击复位">
                 <Glyph name="core" /> J.A.R.V.I.S.
               </div>
+              {s.voice &&
+                action(s.muted ? 'muted' : 'speaker', s.muted ? '恢复朗读' : '静音朗读', () =>
+                  r.patch({ muted: !s.muted }),
+                )}
               {action('menu', '界面设置', r.toggleQuick)}
               {action('fold', '折叠并停止语音', () => {
                 setExpanded(false)
@@ -148,7 +155,7 @@ export function Panel(props: Props) {
                 </span>
               </div>
               <div className="jv-line jv-micro">
-                <span>SCAN / 模拟</span>
+                <span>SCAN　/　模拟</span>
                 <b>{String(pct).padStart(2, '0')} %</b>
               </div>
               <div className="jv-meter">
@@ -163,8 +170,22 @@ export function Panel(props: Props) {
                       ? 'SYNTH / 模拟波形'
                       : 'AUDIO / 待机'}
                 </span>
-                <span>{s.cloudAsr || s.cloudTts ? 'CLOUD ALLOWED' : 'LOCAL ONLY'}</span>
+                <span>
+                  {s.cloudAsr || s.cloudTts
+                    ? 'CLOUD ALLOWED'
+                    : s.tts === 'bridge'
+                      ? 'VOICE BRIDGE'
+                      : 'LOCAL ONLY'}
+                </span>
               </div>
+              {props.state.alert && (
+                <div role="status" className="jv-advice">
+                  {props.state.alert}
+                  <button onClick={r.dismiss} aria-label="收起提示">
+                    <Glyph name="close" />
+                  </button>
+                </div>
+              )}
               <div className="jv-line jv-command">
                 <span role="status">{message}</span>
                 {active ? (
@@ -277,13 +298,70 @@ function Instruments({ runtime: r, state: { settings: s } }: Props) {
     </aside>
   )
 }
+function Journal({ runtime: r, state: { settings: s, journal } }: Props) {
+  return (
+    <aside
+      className="jv jv-panel jv-journal"
+      data-jv-panel="journal"
+      data-ghost={s.ghost || undefined}
+      aria-label="状态日志"
+    >
+      <header>
+        <div className="jv-grip" title="拖动面板，双击复位">
+          <Glyph name="journal" />
+          LOG　/　事件
+        </div>
+        <button
+          aria-label={s.journalFolded ? '展开日志' : '折叠日志'}
+          onClick={() => r.patch({ journalFolded: !s.journalFolded })}
+        >
+          <Glyph name={s.journalFolded ? 'listen' : 'fold'} />
+        </button>
+        <button aria-label="关闭并清空日志" onClick={() => r.patch({ journal: false })}>
+          <Glyph name="close" />
+        </button>
+      </header>
+      {!s.journalFolded && (
+        <div className="jv-body">
+          {journal.length === 0 ? (
+            <p>待命。尚无事件。</p>
+          ) : (
+            <ol aria-label="最近事件">
+              {journal.map((item) => (
+                <li key={item.id}>
+                  <time>{item.time}</time>
+                  <b>{events[item.kind][0]}</b>
+                  <span>{events[item.kind][1]}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          <div className="jv-line jv-micro">
+            <span>仅本次　/　{journal.length} · 32</span>
+            <button onClick={r.clearJournal} disabled={!journal.length}>
+              清空日志
+            </button>
+          </div>
+        </div>
+      )}
+    </aside>
+  )
+}
 export function Panels(props: Props) {
   const { settings: s, layoutRevision } = props.state
   const root = useSafetyLayout(props.runtime, s.enabled, layoutRevision, s.grouped)
   return (
-    <div ref={root} data-jv-panels="">
+    <div
+      ref={root}
+      data-jv-panels=""
+      data-motion={(s.motion && s.effects && s.panelDuration > 0) || undefined}
+      style={
+        { '--jv-panel-ms': s.panelDuration / (s.speed * s.interactionSpeed) + 'ms' } as React.CSSProperties
+      }
+    >
       {s.panel && <Panel {...props} />}
       {s.diagnostics && <Instruments {...props} />}
+      {s.journal && <Journal {...props} />}
     </div>
   )
 }

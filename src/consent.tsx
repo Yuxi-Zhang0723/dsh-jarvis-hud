@@ -2,6 +2,10 @@ import React, { useLayoutEffect, useRef, useState } from 'react'
 
 // Never inherit a grant from settings storage, URL parameters or a previous page.
 export const warnings = {
+  localReply: [
+    '启用本地简短应答？',
+    '唤醒、指令和模拟报告可使用本机音色或已授权的本地适配器播报。旁人可能听到。单独说唤醒词后，播完短答会再打开一次本地麦克风接收指令。不会为应答自动改用云端音色。',
+  ],
   cloudAsr: [
     '允许云端识别？',
     '本地识别不可用时，普通听写的音频可能传给浏览器的识别服务商，服务商可能留存录音。唤醒始终限本地。',

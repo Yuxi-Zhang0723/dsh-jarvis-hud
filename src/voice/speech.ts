@@ -1,4 +1,5 @@
 import type { Settings } from '../settings'
+import { SpeechQueue } from './stream'
 
 // The local-only members are experimental and absent from some lib.dom releases.
 export interface Recognition {
@@ -129,17 +130,36 @@ export function chooseVoice<T extends VoiceInfo>(
   return best
 }
 
-/** Short utterances avoid Chromium's long-utterance stalls. Never split a surrogate pair. */
+// Completed and streaming replies share exactly the same punctuation rules.
 export function* phrases(text: string): Generator<string> {
-  let phrase = ''
-  for (const char of text) {
-    phrase += char
-    if (phrase.length >= 140 || (phrase.length >= 40 && /[.!?。！？；，,\n]/.test(char))) {
-      if (phrase.trim()) yield phrase.trim()
-      phrase = ''
-    }
-  }
-  if (phrase.trim()) yield phrase.trim()
+  const queue = new SpeechQueue('reply')
+  if (!queue.finish(text)) return
+  for (let part = queue.shift(); part; part = queue.shift()) yield part
+}
+
+export type LocalCommand = 'status' | 'progress' | 'scan' | 'hello' | 'louder' | 'quieter' | 'mute' | 'unmute'
+
+const localCommands: Record<LocalCommand, RegExp> = {
+  status:
+    /^(?:报告(?:系统)?状态|(?:系统)?状态报告|系统状态|report(?:system)?status|(?:system)?status(?:report)?)$/,
+  progress: /^(?:报告)?扫描进度$|^(?:report)?scanprogress$/,
+  scan: /^(?:开始|启动|执行|模拟|运行)(?:模拟)?扫描$|^(?:start|run|begin)(?:a)?(?:simulated)?scan$/,
+  hello: /^(?:你好|您好|hello|hi)$/,
+  louder: /^(?:调高|提高|增大)音量$|^volumeup$/,
+  quieter: /^(?:调低|降低|减小)音量$|^volumedown$/,
+  mute: /^(?:静音|关闭播报声音|mute)$/,
+  unmute: /^(?:取消静音|解除静音|恢复播报声音|unmute)$/,
+}
+
+/** Data-free local actions. Generic greetings remain normal input unless local replies are enabled. */
+export function localCommand(text: string, greetings: boolean): LocalCommand | undefined {
+  const command = text
+    .toLowerCase()
+    .replace(/[\s，,。.!！?？-]/g, '')
+    .replace(/^(请|please)/, '')
+  return (Object.keys(localCommands) as LocalCommand[]).find(
+    (key) => (key !== 'hello' || greetings) && localCommands[key].test(command),
+  )
 }
 
 export type VoiceAction = 'scrollUp' | 'scrollDown' | 'top' | 'bottom' | 'sendDraft' | 'clear'

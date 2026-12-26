@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef } from 'react'
 import type { Settings } from '../settings'
 import { FrameBudget, Motion } from './animation'
 import { drawMotion, drawPlate, type Trace, type View } from './plate'
+import { showMeter } from './instrument'
 import { createReactor, type Reactor } from './reactor'
 
 interface Props {
@@ -13,6 +14,8 @@ interface Props {
   streaming?: boolean
   /** Increment on a wake or a fresh assistant response. */
   scan: number
+  /** Nonfatal, with the two-dimensional instrument already selected. */
+  onDegrade?: (message: string) => void
   onFailure: (message: string) => void
 }
 
@@ -25,11 +28,11 @@ const full: React.CSSProperties = {
 }
 
 const canvasFailure = '全息画布不可用，请检查浏览器或桌面端的图形设置。'
-const reactorFailure = '三维反应堆不可用，请先关闭三维效果再启用皮肤。'
+const reactorFailure = '三维反应堆不可用，已切换到二维仪表。关闭再开启三维可重试。'
 const activityEvents = ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const
 
 function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanvasElement, initial: Props) {
-  let { settings, scan, onFailure } = initial
+  let { settings, scan, onFailure, onDegrade } = initial
   let streaming = !!initial.streaming
   let floating = !!initial.overlay
   let light = floating && !!initial.light
@@ -41,6 +44,9 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
   const zone = floating ? null : host.parentElement?.querySelector('[data-jv-zone]')
   let renderer: Reactor | null = null
   let surface: HTMLCanvasElement | null = null
+  let fallback = false
+  let renderScale = 1
+  let quality = 1
   let pending: number | undefined
   let timer: number | undefined
   const clock = new Motion()
@@ -100,8 +106,24 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
     onFailure(message)
   }
 
+  function degrade() {
+    if (disposed || fallback) return
+    fallback = true
+    dropRenderer()
+    dirty = true
+    // A failed context is not retried on every resize or phase transition.
+    host.dataset.jvRenderer = '2d'
+    try {
+      onDegrade?.(reactorFailure)
+    } catch {
+      // A notification failure must not disable the working 2D instrument.
+    }
+  }
+
   function lost(event: Event) {
-    fail(event.type === 'webglcontextlost' ? reactorFailure : canvasFailure)
+    if (event.type !== 'webglcontextlost') return fail(canvasFailure)
+    degrade()
+    invalidate()
   }
 
   function createSurface() {
@@ -111,6 +133,7 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
     surface.addEventListener('webglcontextlost', lost)
     renderer = createReactor(surface)
     host.insertBefore(surface, overlay)
+    host.dataset.jvRenderer = 'webgl'
   }
 
   function measure() {
@@ -140,7 +163,7 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
       canvas.height = idle ? 1 : Math.max(1, Math.round(h * ratio))
       context.setTransform(ratio, 0, 0, ratio, 0, 0)
     }
-    if (settings.effects && settings.reactor) {
+    if (settings.effects && settings.reactor && !fallback) {
       try {
         if (!renderer) createSurface()
         if (renderer && surface) {
@@ -149,10 +172,12 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
           surface.style.width = surface.style.height = side + 'px'
           // Keep text legible on arbitrary sites, regardless of their palette.
           surface.style.opacity = floating ? (light ? '0.055' : '0.085') : '1'
-          renderer.resize(side, floating ? Math.min(1, scale) : scale)
+          renderScale = floating ? Math.min(1, scale) : scale
+          quality = budget.quality
+          renderer.resize(side, renderScale * Math.sqrt(quality))
         }
       } catch {
-        return fail(reactorFailure)
+        degrade()
       }
     }
     layout = false
@@ -224,23 +249,22 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
       const animate = focused && settings.effects && settings.motion && !reduced.matches
       const elapsed = budget.tick(now, settings, dirty)
       if (elapsed !== null) {
-        if (animate) clock.advance(elapsed, settings, streaming)
+        if (animate) clock.advance(elapsed, settings, streaming, budget.quality)
         else scanStart = -Infinity
         if (renderer && (dirty || settings.spin > 0 || (settings.pulse && settings.ripple))) {
           try {
-            renderer.draw(
-              clock.spin,
-              settings.glow ? settings.intensity : 0,
-              settings.depth,
-              clock.disturbance(settings.ripple),
-              light,
-            )
+            // Resize once per ceiling change, never for each transition frame.
+            if (quality !== budget.quality) {
+              quality = budget.quality
+              renderer.resize(view.side, renderScale * Math.sqrt(quality))
+            }
+            renderer.draw(clock, settings, light)
           } catch {
-            return fail(reactorFailure)
+            degrade()
           }
         }
         if (dirty) {
-          traces = drawPlate(base, view, settings)
+          traces = drawPlate(base, view, settings, fallback)
           dirty = false
         }
         if (settings.effects) {
@@ -251,14 +275,15 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
             traces,
             clock,
             ((clock.time - scanStart) * settings.scanSpeed) / 0.95,
+            fallback,
           )
         }
         painted = true
       }
       const moving =
-        (renderer &&
+        ((renderer || fallback) &&
           (settings.spin ||
-            (!floating && settings.simulatedMeters) ||
+            showMeter(view, settings) ||
             (((!floating && settings.glow) || settings.ripple) && settings.pulse))) ||
         settings.scanlines ||
         (settings.particles && settings.density && settings.drift) ||
@@ -294,9 +319,14 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
       const old = settings
       settings = next.settings
       onFailure = next.onFailure
+      onDegrade = next.onDegrade
       const hadCore = old.effects && old.reactor
       const hasCore = settings.effects && settings.reactor
-      if (hadCore && !hasCore) dropRenderer()
+      if (hadCore && !hasCore) {
+        dropRenderer()
+        fallback = false
+        delete host.dataset.jvRenderer
+      }
       const changedMode = floating !== !!next.overlay || light !== (!!next.overlay && !!next.light)
       floating = !!next.overlay
       light = floating && !!next.light
@@ -332,7 +362,15 @@ function Stage(props: Props) {
   }, [])
   useLayoutEffect(
     () => engine.current?.update(props),
-    [props.settings, props.scan, props.onFailure, props.overlay, props.light, props.streaming],
+    [
+      props.settings,
+      props.scan,
+      props.onFailure,
+      props.onDegrade,
+      props.overlay,
+      props.light,
+      props.streaming,
+    ],
   )
   return (
     <div

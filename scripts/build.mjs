@@ -32,7 +32,7 @@ for (const output of [host, ui]) {
   for (const file of Object.keys(output.metafile.inputs)) {
     const path = relative(process.cwd(), resolve(file)).replaceAll('\\', '/')
     if (
-      !/^(src\/|node_modules\/three\/)/.test(path) ||
+      !/^(config\/phrases\.json$|src\/|node_modules\/three\/)/.test(path) ||
       /(?:\.test\.|\.local\.|\.private\.|\/private\/)/i.test(path)
     )
       throw Error('Unexpected bundle input: ' + path)

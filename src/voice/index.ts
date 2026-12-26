@@ -1,5 +1,7 @@
 import type { Settings } from '../settings'
-import { SpeechQueue } from './stream'
+import { scanPercent } from '../simulation'
+import { SpeechQueue, type SpeechPurpose } from './stream'
+import { prosody, type Prosody } from './prosody'
 export type { VoiceAction } from './speech'
 import { AudioGraph } from './audio'
 import { VoiceActivity, Microphone, monitorPlayback, permissionDenied } from './microphone'
@@ -7,7 +9,8 @@ import {
   afterWakeWord,
   chooseVoice,
   confidentWake,
-  phrases,
+  localCommand,
+  type LocalCommand,
   prepareRecognition,
   skinCommand,
   voiceCommand,
@@ -24,7 +27,13 @@ export interface VoiceState {
 }
 export const idleVoice: VoiceState = { phase: 'idle', message: '待机', draft: '', wave: 'none' }
 
+/** Event names are the whole payload. Never forward page text, transcripts, devices or errors. */
+export type VoiceEvent = 'wake' | 'command' | 'speak' | 'interrupt' | 'report' | 'fault'
+
 export interface VoiceOptions {
+  event?: (kind: VoiceEvent) => void
+  localClip?: (text: string) => Blob | undefined
+  voiceFor?: (language: Settings['language']) => string | undefined
   /** Browser mode fills the page composer only after review and never auto-submits. */
   web?: boolean
   settings: () => Settings
@@ -42,6 +51,7 @@ export interface VoiceOptions {
     options: {
       language: string
       rate: number
+      pitch?: number
       volume: number
       signal: AbortSignal
     },
@@ -64,6 +74,14 @@ function policy(s: Settings): string {
     s.cloudTts,
     s.tts,
     s.rate,
+    s.rateEn,
+    s.pitch,
+    s.pitchEn,
+    s.pause,
+    s.pauseEn,
+    s.adaptiveVolume,
+    s.localReply,
+    s.cueStyle,
     s.volume,
     s.systemVoice,
     s.wakeSensitivity,
@@ -92,7 +110,9 @@ export class VoiceController {
   private queue?: SpeechQueue
   private queueTimer?: ReturnType<typeof setTimeout>
   private reading = false
-  private muted = false
+  private streamBlocked = false
+  private gapUntil = 0
+  private pauseTimer?: ReturnType<typeof setTimeout>
   private finished = false
   private explicitStream = false
 
@@ -109,7 +129,8 @@ export class VoiceController {
 
   sync(): void {
     const next = policy(this.io.settings())
-    if (next !== this.preferences) {
+    // Muting cancels all TTS and queued phrases, never a running dictation.
+    if (next !== this.preferences || (this.io.settings().muted && this.queue)) {
       this.preferences = next
       this.stop()
     }
@@ -132,7 +153,11 @@ export class VoiceController {
     this.effectTone('scan')
   }
 
-  private effectTone(kind: 'scan' | 'break'): void {
+  confirmTone(): void {
+    this.effectTone('confirm')
+  }
+
+  private effectTone(kind: 'scan' | 'break' | 'confirm'): void {
     const s = this.io.settings()
     if (this.disposed || !s.enabled || s.sound !== true || !s.volume || !foreground()) return
     if (
@@ -153,11 +178,11 @@ export class VoiceController {
     )
     try {
       const graph = new AudioGraph(tone.signal)
-      if (graph.running) graph.chirp(s.volume, kind)
+      if (graph.running) graph.chirp(s.volume, kind, s.cueStyle)
       else
         void graph.ready
           .then(() => {
-            if (!graph.chirp(s.volume, kind)) tone.abort()
+            if (!graph.chirp(s.volume, kind, s.cueStyle)) tone.abort()
           })
           .catch(() => tone.abort())
     } catch {
@@ -167,6 +192,7 @@ export class VoiceController {
   }
 
   private wakeCue(graph: AudioGraph, s: Settings): boolean {
+    this.io.event?.('wake')
     this.voiceScan = true
     try {
       this.io.scan()
@@ -175,7 +201,7 @@ export class VoiceController {
     }
     if (s.sound !== true) return false
     try {
-      return graph.chirp(s.volume)
+      return graph.chirp(s.volume, 'wake', s.cueStyle)
     } catch {
       return false
     }
@@ -203,6 +229,7 @@ export class VoiceController {
     if (this.queue) this.dropQueue(true)
     this.release()
     this.set('error', message)
+    this.io.event?.('fault')
   }
 
   private denied(): void {
@@ -247,7 +274,7 @@ export class VoiceController {
       if (!this.current(signal)) return
       this.release()
       if (ok) this.set('idle', '本地语言包已就绪')
-      else this.set('error', '未能安装语言包，请检查浏览器和语言支持')
+      else this.fail('未能安装语言包，请检查浏览器和语言支持')
     } catch {
       if (!signal.aborted) this.fail('无法安装语言包，请检查浏览器权限和网络')
     }
@@ -257,13 +284,14 @@ export class VoiceController {
     return this.listen(wake, false)
   }
 
-  private async listen(wake: boolean, interrupted: boolean): Promise<void> {
+  private async listen(wake: boolean, interrupted: boolean, afterReply = false): Promise<void> {
     if (this.disposed) return
     if (!this.allowed()) return this.fail('请在前台启用语音交互')
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       return this.fail('麦克风需要可信的安全上下文')
     }
     const s = this.io.settings()
+    if (afterReply && (!s.localReply || s.muted || !s.panel || s.collapsed)) return this.stop()
     if (interrupted && (!s.bargeIn || !s.listenAfterBreak || !s.panel || s.collapsed)) return this.stop()
     const signal = this.begin()
     this.set('starting', interrupted ? '已打断 · 检查本地语音' : '检查本地语音支持')
@@ -274,13 +302,13 @@ export class VoiceController {
         window as SpeechWindow,
         s.language,
         wake,
-        !interrupted && s.cloudAsr,
+        !interrupted && !afterReply && s.cloudAsr,
       )
       if (!this.current(signal)) return
       if (!result && interrupted) return this.fail('已打断朗读，本地识别不可用')
       if (!result)
         return this.fail(
-          wake || !s.cloudAsr
+          wake || afterReply || !s.cloudAsr
             ? this.io.web
               ? '本地识别不可用，请检查浏览器语言包'
               : '本地识别不可用，请检查语言包或使用 DSH 原生输入'
@@ -333,12 +361,13 @@ export class VoiceController {
       }
       recognizer.onresult = (event) => {
         if (halted || !this.current(signal)) return
+        let answerWake = false
+        let chirped = false
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const result = event.results[i]
           if (!result?.isFinal) continue
           let text: string | undefined = result[0]?.transcript.trim()
           if (!text) continue
-          let chirped = false
           if (waiting) {
             if (!confidentWake(result[0]?.confidence, s.wakeSensitivity)) continue
             text = afterWakeWord(text)
@@ -348,7 +377,8 @@ export class VoiceController {
             this.set('listening', '已唤醒 · 请说指令', 'live')
             this.timeout(15_000)
             if (!text) {
-              armEndpoint(chirped)
+              answerWake = s.localReply === true && !s.muted && s.volume > 0
+              if (!answerWake) armEndpoint(chirped)
               continue
             }
           }
@@ -363,6 +393,18 @@ export class VoiceController {
           else this.accept(command, interrupted)
           return
         }
+        if (answerWake) {
+          // A separate wake word gets one local acknowledgement. Close the
+          // recognition track first, so the answer cannot trigger itself.
+          halt()
+          clearTimeout(this.timer)
+          this.set('starting', '已唤醒 · 准备本地应答')
+          const answer = () => {
+            if (this.current(signal)) this.playCompleted(s.language === 'en-GB' ? 'Ready.' : '我在。', 'wake')
+          }
+          if (chirped) this.timer = setTimeout(answer, 125)
+          else answer()
+        }
       }
       recognizer.onerror = (event) => {
         if (signal.aborted || halted) return
@@ -376,12 +418,14 @@ export class VoiceController {
       // may process audio remotely. Wake always requires processLocally=true.
       // Older engines can ignore optional arguments. Never retry start() without
       // the track or silently switch recognition services after an error.
-      if (local ? recognizer.processLocally !== true : wake || interrupted || s.cloudAsr !== true) {
+      if (
+        local ? recognizer.processLocally !== true : wake || interrupted || afterReply || s.cloudAsr !== true
+      ) {
         return this.fail('识别模式不可用，已停止')
       }
       recognizer.start(input.track)
       if (halted || !this.current(signal)) return
-      if (!wake) armEndpoint(!interrupted && this.wakeCue(graph, s))
+      if (!wake) armEndpoint(!interrupted && !afterReply && this.wakeCue(graph, s))
       this.set(
         wake ? 'wake' : 'listening',
         interrupted
@@ -401,7 +445,67 @@ export class VoiceController {
     }
   }
 
-  private applyAction(action?: VoiceAction, patch?: Partial<Settings>): void {
+  /** Fixed local responses can never use a remote voice, activate ASR or send a prompt. */
+  private acknowledge(message: string, cue = true) {
+    if (!this.allowed()) return
+    this.set('idle', message)
+    const s = this.io.settings()
+    if (s.localReply && !s.muted && s.volume > 0) this.playCompleted(message, 'local', message)
+    else if (cue) this.confirmTone()
+  }
+
+  /** Only the same fictional HUD scan used by the panel is reported. */
+  report(progressOnly = false): void {
+    if (!this.allowed()) return
+    if (['starting', 'listening', 'wake', 'confirm', 'sending'].includes(this.state.phase)) return
+    this.stop()
+    const s = this.io.settings()
+    const percent = scanPercent(s)
+    const en = s.language === 'en-GB'
+    const status = en ? (s.hud ? 'Display on, ' : 'Display off, ') : s.hud ? '界面已开启，' : '界面已关闭，'
+    const progress = en ? `simulated scan at ${percent} percent.` : `模拟扫描进度百分之${percent}。`
+    this.io.event?.('report')
+    this.acknowledge((progressOnly ? '' : status) + progress)
+  }
+
+  private localAction(command: LocalCommand) {
+    const s = this.io.settings()
+    const en = s.language === 'en-GB'
+    if (command === 'hello') return this.acknowledge(en ? 'Hello, I am ready.' : '你好，随时可以开始。')
+    if (command === 'status' || command === 'progress') {
+      this.set('idle', idleVoice.message)
+      return this.report(command === 'progress')
+    }
+    if (command === 'scan') {
+      this.set('idle', idleVoice.message)
+      this.io.scan()
+      const active = s.hud && s.effects && s.motion
+      return this.acknowledge(
+        en
+          ? active
+            ? 'Simulated scan started.'
+            : 'Scan effects are off.'
+          : active
+            ? '已启动模拟扫描。'
+            : '扫描特效已关闭。',
+        false,
+      )
+    }
+    if (command === 'mute' || command === 'unmute') {
+      const muted = command === 'mute'
+      this.io.patch({ muted })
+      return this.acknowledge(
+        en ? (muted ? 'Speech muted.' : 'Speech restored.') : muted ? '播报已静音。' : '播报声音已恢复。',
+      )
+    }
+    const step = command === 'louder' ? 10 : -10
+    const percent = Math.min(100, Math.max(0, Math.round(s.volume * 100) + step))
+    this.io.patch({ volume: percent / 100 })
+    this.acknowledge(en ? `Volume at ${percent} percent.` : `音量百分之${percent}。`)
+  }
+
+  private applyAction(action?: VoiceAction, patch?: Partial<Settings>, local?: LocalCommand): void {
+    if (local) return this.localAction(local)
     if (action) {
       // Never submit a draft or mutate history here. The host confirms actions
       // against the original session before executing them.
@@ -410,23 +514,25 @@ export class VoiceController {
       this.io.command(action)
     } else if (patch) {
       this.io.patch(patch)
-      this.set('idle', '已调整显示设置')
+      this.acknowledge(this.io.settings().language === 'en-GB' ? 'Display updated.' : '已调整显示设置。')
     } else this.fail('无法确认该界面操作')
   }
 
   private accept(text: string, interrupted: boolean): void {
     if (this.queue) this.dropQueue(true)
     this.release()
+    this.io.event?.('command')
     const input = afterWakeWord(text) ?? text
     const action = voiceCommand(input)
     const patch = skinCommand(input)
-    if (action || patch) {
+    const local = localCommand(input, this.io.settings().localReply)
+    if (action || patch || local) {
       // Loud ambient sounds can trigger the interruption gate. Even benign
       // skin and scrolling commands from this path need manual confirmation.
       if (interrupted) {
         this.set('confirm', '核对后执行界面操作', 'none', text, true)
         this.timeout(60_000)
-      } else this.applyAction(action, patch)
+      } else this.applyAction(action, patch, local)
     } else if (!this.io.web && !interrupted && this.io.settings().autoSend === true) {
       void this.dispatch(text)
     } else {
@@ -446,7 +552,11 @@ export class VoiceController {
     if (this.state.reviewAction) {
       const input = afterWakeWord(this.state.draft) ?? this.state.draft
       this.release()
-      this.applyAction(voiceCommand(input), skinCommand(input))
+      this.applyAction(
+        voiceCommand(input),
+        skinCommand(input),
+        localCommand(input, this.io.settings().localReply),
+      )
       return
     }
     await this.dispatch(this.state.draft)
@@ -469,33 +579,40 @@ export class VoiceController {
     }
     if (!this.current(signal)) return
     this.release()
-    if (sent) this.set('idle', this.io.web ? '已填入网页输入框，尚未发送' : '已交给 DSH')
-    else this.set('error', this.io.web ? '无法填入，请检查网页输入框' : 'DSH 未确认发送，请检查当前会话')
+    if (sent) {
+      this.set('idle', this.io.web ? '已填入网页输入框，尚未发送' : '已交给 DSH')
+      this.confirmTone()
+    } else this.fail(this.io.web ? '无法填入，请检查网页输入框' : 'DSH 未确认发送，请检查当前会话')
   }
 
-  private dropQueue(mute: boolean): void {
+  private dropQueue(block: boolean): void {
     clearTimeout(this.queueTimer)
-    this.queueTimer = undefined
+    clearTimeout(this.pauseTimer)
+    this.queueTimer = this.pauseTimer = undefined
+    this.gapUntil = 0
     this.queue?.clear()
     this.queue = undefined
     this.reading = false
-    this.muted = mute
+    this.streamBlocked = block
   }
 
   /** Call on a new assistant attempt. Late deltas cannot undo a user stop. */
   beginStream(): void {
     if (this.disposed) return
+    if (this.queue?.purpose === 'reply') this.stop()
     this.cancelStream()
     this.explicitStream = true
     this.finished = false
     if (!this.canStream()) return
-    this.muted = false
+    this.streamBlocked = false
     this.queue = new SpeechQueue()
     this.boundQueue()
   }
 
-  /** Cancel only the old stream. A fresh microphone command must not be stopped. */
+  /** Don't interrupt independent dictation, a local answer or manual preview. */
   cancelStream(): void {
+    this.streamBlocked = true
+    if (this.queue?.purpose !== 'stream') return
     const owned = this.reading
     this.dropQueue(true)
     if (owned) this.stop()
@@ -505,6 +622,8 @@ export class VoiceController {
     const s = this.io.settings()
     return (
       this.allowed() &&
+      !s.muted &&
+      (!this.queue || this.queue.purpose === 'stream') &&
       s.autoRead === true &&
       s.streamRead === true &&
       !['confirm', 'listening'].includes(this.state.phase) &&
@@ -520,7 +639,12 @@ export class VoiceController {
 
   /** Deltas must contain only newly visible assistant text from the host. */
   stream(delta: string): void {
-    if (!delta || this.disposed || this.muted || (this.finished && (this.explicitStream || this.queue)))
+    if (
+      !delta ||
+      this.disposed ||
+      this.streamBlocked ||
+      (this.finished && (this.explicitStream || this.queue))
+    )
       return
     if (!this.canStream()) return this.cancelStream()
     this.finished = false
@@ -534,9 +658,9 @@ export class VoiceController {
   finish(text: string): void {
     if (this.disposed || this.finished) return
     this.finished = true
-    if (this.muted || !this.canStream() || !text.trim()) {
+    if (this.streamBlocked || !this.canStream() || !text.trim()) {
       this.cancelStream()
-      if (!this.explicitStream) this.muted = false
+      if (!this.explicitStream) this.streamBlocked = false
       return
     }
     this.queue ??= new SpeechQueue()
@@ -546,71 +670,133 @@ export class VoiceController {
   }
 
   private pump(): void {
-    if (!this.queue || (this.reading && this.operation)) return
-    if (!this.canStream()) return this.cancelStream()
-    const sentence = this.queue.shift()
+    const queue = this.queue
+    if (!queue || this.pauseTimer || (this.reading && this.operation)) return
+    const s = this.io.settings()
+    if (
+      !this.allowed() ||
+      s.muted ||
+      (queue.purpose === 'reply' && !s.autoRead) ||
+      (queue.localOnly && !s.localReply) ||
+      (queue.purpose === 'stream' && !this.canStream())
+    )
+      return this.stop()
+    // Natural gaps in streamed output already count towards the requested pause.
+    // Neither the microphone nor a provider request stays open during this wait.
+    const wait = this.gapUntil - performance.now()
+    if (wait > 0 && queue.pending) {
+      this.set('speaking', '句间停顿')
+      this.pauseTimer = setTimeout(() => {
+        this.pauseTimer = undefined
+        if (this.queue === queue) this.pump()
+      }, Math.ceil(wait))
+      return
+    }
+    const sentence = queue.shift()
     if (sentence) {
       this.reading = true
-      this.speak(sentence, true)
-    } else if (this.queue.sealed) {
+      const profile = prosody(sentence, s, queue.lastVolume)
+      queue.lastVolume = profile.volume
+      this.speak(sentence, profile)
+    } else if (queue.sealed) {
       const owned = this.reading
-      this.dropQueue(false)
-      if (owned) this.stop()
+      this.dropQueue(queue.purpose !== 'stream' && this.streamBlocked)
+      if (owned) {
+        this.release()
+        // Only completing this particular acknowledgement can re-arm local
+        // one-shot recognition. Stops, failures and stale callbacks never do.
+        if (queue.purpose === 'wake') void this.listen(false, false, true)
+        else this.set('idle', queue.completion ?? idleVoice.message)
+      }
     } else if (this.reading) {
       this.set('speaking', '等待下一句')
     }
   }
 
-  private spoken(signal: AbortSignal): void {
+  private spoken(signal: AbortSignal, pause: number): void {
     if (signal.aborted) return
     if (!this.reading || !this.current(signal)) return this.stop()
-    // Release the playback microphone even if more text may arrive later.
     this.release()
+    this.gapUntil = performance.now() + pause
+    this.pump()
+  }
+
+  private playCompleted(text: string, purpose: Exclude<SpeechPurpose, 'stream'>, completion?: string) {
+    this.stop()
+    if (!this.allowed() || this.io.settings().muted) return
+    const queue = new SpeechQueue(purpose, completion)
+    if (!queue.finish(text)) return this.fail('内容过长或为空，未朗读')
+    this.queue = queue
     this.pump()
   }
 
   reply(text: string): void {
-    if (!this.allowed() || !this.io.settings().autoRead || !text.trim()) return
-    if (['confirm', 'listening', 'starting'].includes(this.state.phase)) return
-    this.speak(text)
+    const s = this.io.settings()
+    if (!this.allowed() || s.muted || !s.autoRead || !text.trim()) return
+    if (this.queue?.purpose === 'wake' || ['confirm', 'listening', 'starting'].includes(this.state.phase))
+      return
+    this.playCompleted(text, 'reply')
   }
 
   preview(): void {
     if (!this.allowed()) return this.fail('请先启用语音交互')
-    this.speak(
-      this.io.settings().language === 'en-GB'
-        ? 'Systems online. How can I help?'
-        : '系统已就绪。有什么可以帮你？',
+    const s = this.io.settings()
+    if (s.muted) return this.fail('播报已静音')
+    this.playCompleted(
+      s.language === 'en-GB' ? 'Voice ready, how may I help?' : '系统已就绪，有什么可以帮你？',
+      'preview',
     )
   }
 
-  private speak(text: string, stream = false): void {
+  private speak(text: string, profile: Prosody): void {
     const s = this.io.settings()
-    const signal = this.begin(stream) // Disarm wake detection and close all mic tracks before playback.
-    if (s.tts === 'bridge') {
-      if (this.io.web) return this.fail('网页模式未提供外部合成适配器')
-      void this.speakLocal(text, signal, s)
+    const signal = this.begin(true) // Close wake detection and all prior mic tracks.
+    if (s.muted || !this.queue) return this.stop()
+    // An explicitly imported short reply is only eligible for our own local
+    // messages. Never expose assistant text or dictated content to the lookup.
+    let clip: Blob | undefined
+    try {
+      if (this.queue.localOnly) clip = this.io.localClip?.(text)
+    } catch {
+      return this.fail('无法读取本地短答')
+    }
+    if (clip || s.tts === 'bridge') {
+      if (!clip && this.io.web) return this.fail('网页模式未提供外部合成适配器')
+      void this.speakLocal(text, signal, s, profile, clip)
       return
     }
     const synth = window.speechSynthesis
     if (!synth || typeof synth.getVoices !== 'function' || !window.SpeechSynthesisUtterance)
       return this.fail('当前环境不支持系统语音')
     if (synth.speaking || synth.pending || synth.paused) return this.fail('系统语音正在被占用')
-    // Chromium may return an empty list on first use. Wait for the browser to
-    // publish the actual voices. Never let it choose an implicit default.
-    if (!synth.getVoices().length) {
-      this.set('starting', '正在获取系统音色')
-      this.timeout(4_000)
-      synth.addEventListener?.(
-        'voiceschanged',
-        () => {
-          if (this.current(signal)) this.speakSystem(synth, text, s, signal)
-        },
-        { signal, once: true },
-      )
-      return
+    // Chromium can publish voices asynchronously. Never use an implicit voice.
+    try {
+      if (!synth.getVoices().length) {
+        this.set('starting', '正在获取系统音色')
+        this.timeout(4_000)
+        synth.addEventListener?.(
+          'voiceschanged',
+          () => {
+            if (this.current(signal)) this.speakSystem(synth, text, s, signal, profile)
+          },
+          { signal, once: true },
+        )
+        return
+      }
+      this.speakSystem(synth, text, s, signal, profile)
+    } catch {
+      if (!signal.aborted) this.fail('无法获取系统音色')
     }
-    this.speakSystem(synth, text, s, signal)
+  }
+
+  private onPlayback(signal: AbortSignal, s: Settings) {
+    if (!this.current(signal) || !this.queue) return
+    if (!this.queue.announced) {
+      this.queue.announced = true
+      this.io.event?.('speak')
+    }
+    // Short command acknowledgements never acquire a microphone.
+    if (!this.queue.localOnly) this.watchInterruption(signal, s)
   }
 
   /** Opt-in local interruption is armed only when audio actually starts. */
@@ -641,6 +827,7 @@ export class VoiceController {
       () => {
         if (!this.current(signal)) return
         this.stop()
+        this.io.event?.('interrupt')
         this.io.interrupted?.()
         this.effectTone('break')
         if (!s.listenAfterBreak || !s.bargeIn || !s.panel || s.collapsed) return
@@ -667,103 +854,126 @@ export class VoiceController {
     )
   }
 
-  private speakSystem(synth: SpeechSynthesis, text: string, s: Settings, signal: AbortSignal) {
-    const voices = synth.getVoices()
-    const candidates = s.systemVoice ? voices.filter((v) => v.voiceURI === s.systemVoice) : voices
-    const voice = chooseVoice(candidates, s.language, s.cloudTts)
-    if (!voice) return this.fail('没有符合当前语言和隐私设置的音色')
-    const parts = phrases(text)
-    let current: SpeechSynthesisUtterance | undefined
-    let started = false
-    signal.addEventListener(
-      'abort',
-      () => {
-        if (!current) return
-        current.onstart = current.onpause = current.onend = current.onerror = null
-        // The Web Speech queue is shared. Never cancel it when we own no utterance.
-        synth.cancel()
-      },
-      { once: true },
-    )
-    const next = () => {
-      if (!this.current(signal)) return
-      const part = parts.next()
-      if (part.done) return this.spoken(signal)
+  private speakSystem(
+    synth: SpeechSynthesis,
+    text: string,
+    s: Settings,
+    signal: AbortSignal,
+    profile: Prosody,
+  ) {
+    if (!this.current(signal) || this.io.settings().muted) return this.stop()
+    const localOnly = this.queue?.localOnly
+    const primary = profile.language === s.language
+    const cloud = !localOnly && primary && s.cloudTts === true
+    try {
+      const voices = synth.getVoices()
+      const selected = s.systemVoice ? voices.filter((v) => v.voiceURI === s.systemVoice) : voices
+      const otherURI = primary ? undefined : this.io.voiceFor?.(profile.language)
+      const alternate = otherURI ? voices.filter((v) => v.voiceURI === otherURI) : voices
+      // Automatic language switches must never send text to a new provider.
+      // If no alternate voice exists, a local primary voice can read the phrase.
+      const voice = primary
+        ? (chooseVoice(selected, profile.language, cloud) ??
+          (localOnly ? chooseVoice(voices, profile.language, false) : undefined))
+        : (chooseVoice(alternate, profile.language, false) ??
+          chooseVoice(voices, profile.language, false) ??
+          chooseVoice(selected, s.language, false))
+      if (!voice) return this.fail(localOnly ? '没有可用的本地应答音色' : '没有符合语言和隐私设置的音色')
+      const local = voice.localService
       if (synth.speaking || synth.pending || synth.paused) return this.fail('系统语音正在被占用')
-      let line: SpeechSynthesisUtterance
-      try {
-        line = current = new SpeechSynthesisUtterance(part.value)
-        line.voice = voice
-        line.lang = voice.lang
-        line.pitch = 0.9
-        line.rate = s.rate
-        line.volume = s.volume
-      } catch {
-        current = undefined
-        return this.fail('系统音色已失效，请重新选择')
-      }
+      const line = new SpeechSynthesisUtterance(text)
+      line.voice = voice
+      line.lang = voice.lang
+      line.pitch = profile.pitch
+      line.rate = profile.rate
+      line.volume = profile.volume
+      let started = false
+      let active = false
+      signal.addEventListener(
+        'abort',
+        () => {
+          line.onstart = line.onpause = line.onend = line.onerror = null
+          // The queue is shared. Do not cancel unrelated output after our utterance ended.
+          if (active) {
+            try {
+              synth.cancel()
+            } catch {
+              /* The browser may already be closing. */
+            }
+          }
+        },
+        { once: true },
+      )
       line.onstart = () => {
-        if (started || current !== line || !this.current(signal)) return
+        if (started || !active || !this.current(signal)) return
         started = true
-        this.watchInterruption(signal, s)
+        this.onPlayback(signal, s)
       }
       line.onpause = () => {
-        // Never leave an interruption microphone armed for a paused playback.
-        if (current === line && s.bargeIn) this.stop()
+        if (active && s.bargeIn) this.stop()
       }
       line.onend = () => {
-        if (current !== line) return
-        current = undefined
-        queueMicrotask(next)
+        if (!active) return
+        active = false
+        queueMicrotask(() => this.spoken(signal, profile.pause))
       }
       line.onerror = () => {
-        if (current !== line) return
-        current = undefined
+        if (!active) return
+        active = false
         if (!signal.aborted) this.fail('系统语音播放失败')
       }
-      this.timeout(90_000)
-      try {
-        // Network boundary: a remote system voice can transmit this phrase.
-        // Reject an implicit voice, a changed service or revoked cloud consent.
-        if (
-          !line.voice ||
-          line.voice.localService !== voice.localService ||
-          (line.voice.localService !== true && !(line.voice.localService === false && s.cloudTts === true))
-        ) {
-          current = undefined
-          return this.fail('系统音色未通过本地检查')
-        }
-        synth.speak(line)
-      } catch {
-        this.fail('系统语音播放失败')
+      this.set('speaking', local ? '本地系统音色' : '远程系统音色 · 可能上传文字', 'simulated')
+      this.timeout(this.queue?.purpose === 'wake' ? 8_000 : 90_000)
+      // Network boundary. Only explicit cloud consent for the primary language
+      // can release this phrase. Do not retry a failure with a different service.
+      if (!this.current(signal) || this.io.settings().muted) return this.stop()
+      if (
+        !line.voice ||
+        line.voice.localService !== local ||
+        (local !== true && !(local === false && cloud && this.io.settings().cloudTts === true))
+      ) {
+        return this.fail('系统音色未通过隐私检查')
       }
+      active = true
+      synth.speak(line)
+    } catch {
+      if (!signal.aborted) this.fail('系统语音播放失败，请检查音色')
     }
-    this.set('speaking', voice.localService ? '本地系统音色' : '远程系统音色', 'simulated')
-    next()
   }
 
-  private async speakLocal(text: string, signal: AbortSignal, s: Settings): Promise<void> {
-    if (!this.io.bridge) return this.fail('尚未接入本地语音合成服务')
-    this.set('starting', '本地语音合成中')
-    this.timeout(90_000)
+  private async speakLocal(
+    text: string,
+    signal: AbortSignal,
+    s: Settings,
+    profile: Prosody,
+    clip?: Blob,
+  ): Promise<void> {
+    this.set('starting', clip ? '准备本地短答' : '本地语音合成中')
+    this.timeout(this.queue?.purpose === 'wake' ? 8_000 : 90_000)
     try {
       const graph = (this.graph = new AudioGraph(signal))
-      // External boundary. The explicitly selected local provider receives
-      // text, never audio or credentials. A bridge failure does not change route.
-      const blob = await this.io.bridge(text, {
-        language: s.language,
-        rate: s.rate,
-        volume: s.volume,
-        signal,
-      })
+      if (!this.current(signal) || this.io.settings().muted) return this.stop()
+      let blob = clip
+      if (!blob) {
+        // External boundary. Only an explicitly chosen, trusted local synthesizer
+        // receives text. Never send audio or retry with system/cloud synthesis.
+        if (!this.io.bridge || this.io.web || this.io.settings().tts !== 'bridge')
+          return this.fail('尚未接入本地语音合成服务')
+        blob = await this.io.bridge(text, {
+          language: profile.language,
+          rate: profile.rate,
+          pitch: profile.pitch,
+          volume: profile.volume,
+          signal,
+        })
+      }
       if (!this.current(signal)) return
-      await graph.play(blob, s.volume, () => this.spoken(signal))
+      await graph.play(blob, profile.volume, () => this.spoken(signal, profile.pause))
       if (!this.current(signal)) return
-      clearTimeout(this.timer)
-      this.set('speaking', '本地合成', 'simulated')
-      this.watchInterruption(signal, s)
+      this.set('speaking', clip ? '本地短答' : '本地合成', 'simulated')
+      this.onPlayback(signal, s)
     } catch {
-      if (!signal.aborted) this.fail('本地语音合成或播放失败')
+      if (!signal.aborted) this.fail(clip ? '本地短答播放失败' : '本地语音合成或播放失败')
     }
   }
 

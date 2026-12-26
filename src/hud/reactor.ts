@@ -1,3 +1,5 @@
+import type { Settings } from '../settings'
+import type { Motion } from './animation'
 import {
   AdditiveBlending,
   BufferGeometry,
@@ -12,8 +14,8 @@ import {
 } from 'three'
 
 const turn = Math.PI * 2
-const aqua = new Color('#00e8ff')
-const ice = new Color('#bbfbff')
+const aqua = new Color('#31dfff')
+const ice = new Color('#bcefff')
 const amber = new Color('#ff9522')
 const blue = new Color('#338cef')
 type Point = [number, number, number]
@@ -156,9 +158,35 @@ function plasma() {
   return core
 }
 
+/** Three intertwined, closed field lines, with a second faint strand on
+ * each. The crystal and the field rotate around independent axes. */
+function fieldLines() {
+  const field = new WireLayer()
+  for (let i = 0; i < 3; i++) {
+    const phase = (turn * i) / 3
+    for (const offset of [0, 0.8]) {
+      const point = (a: number) =>
+        polar(20.8 + offset + 1.65 * Math.cos(3 * a + phase), a, 6.7 * Math.sin(3 * a + phase))
+      let prev = point(0)
+      for (let j = 1; j <= 144; j++) {
+        const angle = (turn * j) / 144
+        const next = point(angle)
+        field.line(
+          prev,
+          next,
+          offset ? blue : ice,
+          (offset ? 0.16 : 0.38) * (1 + 0.7 * Math.sin(2 * angle + phase)),
+        )
+        prev = next
+      }
+    }
+  }
+  return field
+}
+
 export interface Reactor {
   resize(side: number, scale: number): void
-  draw(time: number, intensity: number, depth: number, ripple: number, light: boolean): void
+  draw(clock: Motion, settings: Settings, light: boolean): void
   dispose(): void
 }
 
@@ -196,7 +224,9 @@ function assemble(renderer: WebGLRenderer): Reactor {
   const outer = outerRace().mesh(material)
   const inner = rotor().mesh(material)
   const crystal = plasma().mesh(material)
-  const layers = [fixed, outer, inner, crystal]
+  const fluxMaterial = material.clone()
+  const flux = fieldLines().mesh(fluxMaterial)
+  const layers = [fixed, outer, inner, crystal, flux]
   body.add(...layers)
   scene.add(body)
   return {
@@ -204,13 +234,28 @@ function assemble(renderer: WebGLRenderer): Reactor {
       const pixels = Math.min(1280, Math.max(1, Math.round(side * scale)))
       renderer.setSize(pixels, pixels, false)
     },
-    draw(time, intensity, depth, ripple, light) {
+    draw(clock, settings, light) {
+      const time = clock.spin
+      const depth = settings.depth
+      const intensity = settings.glow ? settings.intensity : 0
+      const ripple = clock.disturbance(settings.ripple)
+      const energy = clock.energy(settings.ripple)
+      flux.visible = intensity > 0 && clock.quality > 0.53
+      if (flux.visible) {
+        flux.rotation.set(-0.15 + energy * 0.054, 0.16 + ripple * 0.054, -0.34 * time)
+        flux.scale.setScalar(1 + 0.025 * energy)
+        flux.position.z = 9 * depth + 2 * ripple
+        fluxMaterial.color.setHex(light ? 0x006686 : 0xe9faff)
+        fluxMaterial.opacity = Math.min(1, intensity * (0.58 + 0.11 * energy) * clock.quality)
+      }
       // Physical offsets separate the rear race and the front crystal in
       // perspective, without extra render passes or any screen-space blur.
-      outer.position.z = -7 * depth
+      outer.position.z = -7 * depth + energy
+      fixed.position.z = 0.75 * energy
+      fixed.scale.setScalar(1 + 0.002 * ripple)
       inner.position.z = 4 * depth - 1.8 * ripple
       crystal.position.z = 10 * depth + 3.2 * ripple
-      crystal.scale.setScalar(1 + 0.028 * ripple)
+      crystal.scale.set(1 + 0.022 * ripple, 1 + 0.024 * ripple, 1 + 0.036 * energy)
       inner.scale.setScalar(1 - 0.004 * ripple)
       outer.rotation.y = 0.025 * depth * Math.cos(time * 0.6)
       inner.rotation.x = 0.018 * ripple
@@ -220,13 +265,14 @@ function assemble(renderer: WebGLRenderer): Reactor {
       fixed.rotation.z = time * 0.028
       outer.rotation.z = -time * 0.084
       inner.rotation.z = time * 0.17
-      crystal.rotation.set(0.7, time * 0.29, 0.16)
+      crystal.rotation.set(0.7 + 0.02 * ripple, time * 0.29, 0.16 - 0.035 * energy)
       material.opacity = Math.min(1, 0.46 + (0.38 + 0.028 * ripple) * intensity)
       renderer.render(scene, camera)
     },
     dispose() {
       for (const layer of layers) layer.geometry.dispose()
       material.dispose()
+      fluxMaterial.dispose()
       renderer.dispose()
       if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()
     },

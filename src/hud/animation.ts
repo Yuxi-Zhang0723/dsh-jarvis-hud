@@ -20,6 +20,13 @@ export class FrameBudget {
     return this.idle ? 12 : levels[this.step]!
   }
 
+  /** Workload is independent of the saved preferences. Only adapt after a
+   * timing downgrade, and retain full detail at the user's normal ceiling. */
+  get quality() {
+    if (!this.adaptive || this.fps === this.ceiling) return 1
+    return this.fps === 30 ? 0.8 : this.fps === 20 ? 0.6 : 0.38
+  }
+
   /** Never integrate time spent asleep into the next simulation step. */
   pause() {
     this.previous = undefined
@@ -89,8 +96,11 @@ export class Motion {
   drift = 0
   flow = 0
   boost = 0
+  quality = 1
 
-  advance(seconds: number, settings: Speeds, streaming: boolean) {
+  advance(seconds: number, settings: Speeds, streaming: boolean, detail = 1) {
+    // Use wall time for the quality ramp so slow motion cannot delay relief.
+    if (seconds > 0) this.quality += (this.quality - detail) * Math.expm1(-seconds * 3)
     const dt = seconds * settings.speed
     if (dt <= 0) return
     const target = streaming ? settings.streamBoost : 0
@@ -107,7 +117,12 @@ export class Motion {
   }
 
   density(base: number) {
-    return Math.min(204, Math.round(base * (1 + this.boost * 0.35)))
+    return Math.min(204, Math.round(base * (1 + this.boost * 0.35) * this.quality))
+  }
+
+  /** A slower second harmonic drives the outer magnetic field separately. */
+  energy(amount: number) {
+    return amount * (Math.sin(this.pulse * 0.94) + 0.17 * Math.sin(this.pulse * 2.82)) * 0.8
   }
 
   disturbance(amount: number) {

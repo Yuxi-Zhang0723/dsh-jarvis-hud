@@ -433,3 +433,174 @@ body:has([data-jv-fx]) .jv-panel {
   min-width: 4em;
   text-align: right;
 }
+
+/* Cold white keylines stay crisp at 1x. Reserve amber for live state and diagnostics. */
+.jv-panel {
+  border-radius: 9px 3px 9px 3px;
+  border-color: #70c8e557;
+  background:
+    linear-gradient(125deg, #22536c24, transparent 47%), rgb(4 19 32 / calc(0.44 + 0.52 * var(--jv-opacity)));
+  box-shadow:
+    inset 0 0 16px #376d8714,
+    0 8px 28px #0003;
+  scrollbar-color: #336179 transparent;
+}
+.jv-panel:not(.jv-mini)::before {
+  left: 15px;
+  width: 36px;
+  background: #adebff;
+  box-shadow: 0 0 5px #72deff5c;
+}
+.jv-panel:not(.jv-mini)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 19px;
+  height: 8px;
+  border-bottom: 1px solid #75c8db8c;
+  border-right: 1px solid #75c8db8c;
+  pointer-events: none;
+}
+.jv-mini {
+  border-radius: 50%;
+}
+.jv-panel .jv-grip {
+  color: #b9edff;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+}
+.jv-panel[data-live] .jv-grip svg {
+  color: #ffbb70;
+}
+.jv-panel .jv-body time {
+  font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: #ecf9ff;
+}
+.jv-panel .jv-meter {
+  height: 3px;
+}
+.jv-panel .jv-meter div {
+  background: linear-gradient(90deg, #267497, #98e5ff);
+}
+.jv-panel .jv-advice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-left: 1px solid #ffb565;
+  color: #f1cf9d;
+  font-size: 11px;
+  padding-left: 8px;
+  margin-top: 8px;
+}
+.jv-advice button {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  padding: 4px;
+}
+.jv-journal .jv-body {
+  padding: 9px 13px;
+}
+.jv-journal ol {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  max-height: 130px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.jv-journal li {
+  display: grid;
+  grid-template-columns: 60px 25px 1fr;
+  align-items: center;
+  gap: 6px;
+  line-height: 26px;
+  color: #c9e0e9;
+  font-size: 11px;
+  border-bottom: 1px solid #5886a01c;
+}
+.jv-journal .jv-body time {
+  font-size: 10px;
+  color: #82a9bc;
+}
+.jv-journal li b {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  color: #82deef;
+}
+.jv-journal li:first-child b {
+  color: #ffc383;
+}
+.jv-journal p {
+  font-size: 12px;
+  color: #91b6c8;
+  margin: 8px 0 11px;
+}
+.jv-journal .jv-body button {
+  min-height: 26px;
+  padding: 3px 8px;
+}
+/* Keep the final hit box stable throughout reveal. Never interpolate across a host control. */
+@keyframes jv-resolve {
+  from {
+    opacity: 0.22;
+    clip-path: inset(0 0 91% 0);
+  }
+  44% {
+    opacity: 0.75;
+    clip-path: inset(0 0 39% 0);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0);
+  }
+}
+@keyframes jv-collapse {
+  from {
+    opacity: 0.34;
+    clip-path: circle(22%);
+  }
+  to {
+    opacity: 1;
+    clip-path: circle(72%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-jv-panels][data-motion] .jv-panel {
+    transition: opacity var(--jv-panel-ms) ease-out;
+  }
+  [data-jv-panels][data-motion] .jv-panel > .jv-body {
+    animation: jv-resolve var(--jv-panel-ms) cubic-bezier(0.22, 0.6, 0.2, 1);
+  }
+  [data-jv-panels][data-motion] .jv-mini {
+    animation: jv-collapse var(--jv-panel-ms) ease-out;
+  }
+  [data-jv-panels][data-motion] .jv-meter div {
+    transition: width var(--jv-panel-ms) linear;
+  }
+}
+[data-jv-panels][data-dragging] .jv-panel {
+  transition: none;
+  user-select: none;
+}
+.jv-settings .jv-tuning {
+  margin: 14px 0;
+  border: 1px solid #2b5368;
+  border-left: 2px solid #71c6e4;
+  padding: 14px;
+  border-radius: 3px 10px 10px 3px;
+  background: linear-gradient(105deg, #0e3144a8, transparent);
+}
+.jv-settings .jv-tuning .jv-grid {
+  margin-block: 12px;
+}
+.jv-settings .jv-tuning h3 {
+  font-size: 14px;
+  color: #baeaff;
+}
+.jv-settings small {
+  letter-spacing: 0.12em;
+}

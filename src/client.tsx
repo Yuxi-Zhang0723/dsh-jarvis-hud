@@ -88,6 +88,7 @@ function register(ctx: Client) {
             settings={settings}
             scan={scan}
             onFailure={runtime.fallback}
+            onDegrade={runtime.degrade}
           />
         </div>,
         document.body,
@@ -109,7 +110,7 @@ function register(ctx: Client) {
             data-jv-stream={(animated && s.stream) || undefined}
             data-jv-hover={(animated && s.hover) || undefined}
           />
-          {(s.panel || s.diagnostics) && <Panels runtime={runtime} state={state} />}
+          {(s.panel || s.diagnostics || s.journal) && <Panels runtime={runtime} state={state} />}
         </>
       )
     }

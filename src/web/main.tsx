@@ -115,8 +115,9 @@ function App({ runtime: r, remove }: { runtime: Runtime; remove: () => void }) {
         overlay
         light={light}
         onFailure={r.fallback}
+        onDegrade={r.degrade}
       />
-      {s.enabled && (s.panel || s.diagnostics) && <Panels runtime={r} state={state} />}
+      {s.enabled && (s.panel || s.diagnostics || s.journal) && <Panels runtime={r} state={state} />}
       {state.quick && <Options runtime={r} state={state} remove={remove} />}
     </div>
   )

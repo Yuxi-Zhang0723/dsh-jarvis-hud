@@ -63,17 +63,23 @@ export class InterruptionGate {
   }
   private floor = 0.001
   private consecutive = 0
+  private bridged = false
 
   push(rms: number): boolean {
     if (!Number.isFinite(rms) || rms < 0 || rms > 1) {
       this.consecutive = 0
+      this.bridged = false
       return false
     }
     const gate = Math.max(this.threshold, Math.min(this.floor * 2.8, this.threshold * 1.6))
+    // A single softer consonant between strong frames should not reset the
+    // gate. It does not count towards the five required strong frames either.
     if (rms >= gate) this.consecutive++
+    else if (!this.bridged && this.consecutive >= 2 && rms >= gate * 0.68) this.bridged = true
     else {
       this.floor = Math.min(0.06, this.floor * 0.94 + rms * 0.06)
       this.consecutive = 0
+      this.bridged = false
     }
     return this.consecutive >= 5
   }
@@ -148,7 +154,14 @@ export class VoiceActivity {
   }
 
   push(rms: number, now: number): boolean {
-    if (rms >= this.threshold && rms <= 1) {
+    // Hysteresis keeps softer word endings from tripping the silence timer.
+    // Reject invalid readings before arming.
+    if (!Number.isFinite(now) || !Number.isFinite(rms) || rms < 0 || rms > 1) {
+      this.frames = 0
+      return false
+    }
+    const threshold = this.lastSound === undefined ? this.threshold : this.threshold * 0.82
+    if (rms >= threshold) {
       if (++this.frames >= 3 || this.lastSound !== undefined) this.lastSound = now
     } else {
       this.frames = 0

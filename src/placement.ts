@@ -1,5 +1,6 @@
 /** Geometry only. No text, form value, file name, account or screen capture. */
-export type PanelId = 'console' | 'instruments'
+export const panelNames = ['console', 'instruments', 'journal'] as const
+export type PanelId = (typeof panelNames)[number]
 export type Point = { x: number; y: number }
 export type Size = { width: number; height: number }
 export type Box = Point & Size
@@ -10,7 +11,7 @@ export function parseLayout(value: string | null): Layout {
   const result: Layout = {}
   try {
     const data = JSON.parse(value || '{}')
-    for (const key of ['console', 'instruments'] as const) {
+    for (const key of panelNames) {
       const point = data?.[key]
       if (Number.isFinite(point?.x) && Number.isFinite(point?.y))
         result[key] = { x: unit(point.x), y: unit(point.y) }
@@ -64,7 +65,10 @@ export function place(
   const top = Math.min(62, Math.max(8, h - 8))
   if (w < 16 || h < 16 || size.width < 1 || size.height < 1) return
   const x = Math.min(w - 8, Math.max(8, preferred ? preferred.x * w : w - 22))
-  const y = Math.min(h - 8, Math.max(top, preferred ? preferred.y * h : id === 'console' ? 78 : 344))
+  const y = Math.min(
+    h - 8,
+    Math.max(top, preferred ? preferred.y * h : id === 'console' ? 78 : id === 'instruments' ? 355 : 570),
+  )
   const box = (x: number, y: number): Box => ({ x, y, ...size })
   const free = (a: Box) => !obstacles.some((b) => overlaps(a, b))
   const target = box(x, y)
@@ -111,4 +115,18 @@ export function magnet(pos: Point, size: Size, view: Size, distance: number, pee
 }
 export function groupSize(a: Size, b: Size) {
   return { width: Math.max(a.width, b.width), height: a.height + 8 + b.height }
+}
+
+/** Offsets remain independent of CSS animation progress. If a group doesn't fit,
+ * layout will place the primary console first and let the host trump the rest. */
+export function stacked(sizes: readonly Size[]) {
+  const offsets: number[] = []
+  let height = 0,
+    width = 0
+  for (const item of sizes) {
+    offsets.push(height)
+    height += item.height + 8
+    width = Math.max(width, item.width)
+  }
+  return { size: { width, height: Math.max(0, height - 8) }, offsets }
 }

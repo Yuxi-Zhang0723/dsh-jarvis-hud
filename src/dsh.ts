@@ -1,3 +1,4 @@
+import { dshEntrance } from './entrance'
 import { createSession, type SessionContext } from './session'
 import { themeLayer, type Theme } from './theme'
 import type { VoiceOptions } from './voice'
@@ -12,7 +13,7 @@ export interface Services extends SessionContext {
   get(key: 'jarvisLocalVoice'): { synthesize: NonNullable<VoiceOptions['bridge']> } | undefined
 }
 export function dshRuntime(ctx: Services) {
-  return createRuntime({
+  const runtime = createRuntime({
     web: false,
     scope: document,
     layer: themeLayer(ctx.theme),
@@ -47,4 +48,20 @@ export function dshRuntime(ctx: Services) {
       return true
     },
   })
+  const entrance = dshEntrance(() => runtime.snapshot().settings)
+  let last = runtime.snapshot()
+  const unlisten = runtime.subscribe(() => {
+    const next = runtime.snapshot()
+    if (next.status === last.status && next.settings === last.settings) return
+    last = next
+    if (next.status === 'streaming' && next.settings.enabled) entrance.start()
+    else entrance.stop()
+  })
+  const release = runtime.dispose
+  runtime.dispose = () => {
+    unlisten()
+    entrance.dispose()
+    release()
+  }
+  return runtime
 }

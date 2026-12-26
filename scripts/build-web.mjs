@@ -35,7 +35,7 @@ const output = await build({
 for (const file of Object.keys(output.metafile.inputs)) {
   const p = relative(process.cwd(), resolve(file)).replaceAll('\\', '/')
   if (
-    !/^(src\/|node_modules\/(three|react|react-dom|scheduler)\/)/.test(p) ||
+    !/^(config\/phrases\.json$|src\/|node_modules\/(three|react|react-dom|scheduler)\/)/.test(p) ||
     /(\.test\.|\.local\.|\.private\.|\/private\/|^src\/(client|dsh|hostActions|session|index|theme)\.)/.test(
       p,
     )

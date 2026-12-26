@@ -103,7 +103,34 @@ test('wake matching is anchored and only complete UI commands are consumed', () 
   assert.equal(skinCommand('disable constructor'), undefined)
 })
 
+class FakePlayback extends EventTarget {
+  stoppedAt?: number
+  stop(time: number) {
+    this.stoppedAt = time
+  }
+  disconnected = false
+  static last?: FakePlayback
+  onended: (() => void) | null = null
+  connect(node: AudioNode) {
+    return node
+  }
+  start() {
+    FakePlayback.last = this
+  }
+  disconnect() {
+    this.disconnected = true
+  }
+}
+
 class FakeAudio {
+  static ramp?: [number, number]
+  async decodeAudioData() {
+    return {}
+  }
+  createBufferSource() {
+    return new FakePlayback()
+  }
+
   static amplitude = 0
   static chirps = 0
   static closed = 0
@@ -142,18 +169,26 @@ class FakeAudio {
     return {
       connect() {},
       disconnect() {},
-      gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
+      gain: {
+        setValueAtTime() {},
+        linearRampToValueAtTime(value: number, time: number) {
+          FakeAudio.ramp = [value, time]
+        },
+        exponentialRampToValueAtTime() {},
+      },
     }
   }
 }
 
 function scope(t: TestContext, overrides: Partial<Settings> = {}, options: Partial<VoiceOptions> = {}) {
   const actions: VoiceAction[] = []
-  const settings = { ...defaults, voice: true, ...overrides }
+  const settings = { ...defaults, voice: true, pause: 0, pauseEn: 0, ...overrides }
   const sent: string[] = []
   const fallbacks: string[] = []
   const lines: SpeechSynthesisUtterance[] = []
   const requests: MediaStreamConstraints[] = []
+  FakePlayback.last = undefined
+  FakeAudio.ramp = undefined
   FakeAudio.amplitude = FakeAudio.chirps = FakeAudio.closed = 0
   const flags = { stopped: false, scans: 0, requests: 0, spoken: 0, cancelled: 0 }
   const state = { current: idleVoice }
@@ -197,7 +232,11 @@ function scope(t: TestContext, overrides: Partial<Settings> = {}, options: Parti
     AudioContext: FakeAudio,
     SpeechSynthesisUtterance: win.SpeechSynthesisUtterance,
   }
-  t.after(() => controller.dispose())
+  t.after(() => {
+    controller.dispose()
+    // Each fixture represents its own browser page. Drain any output fades.
+    win.dispatchEvent(new Event('pagehide'))
+  })
   for (const [key, value] of Object.entries(globals)) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, key)
     Object.defineProperty(globalThis, key, { configurable: true, value })
@@ -971,4 +1010,343 @@ test('streaming never stacks microphone prompts or keeps a late grant', async (t
   assert.equal(flags.stopped, true)
   controller.stop()
   assert.equal(flags.requests, 1)
+})
+
+test('switching languages respects each local voice, rate, pitch and a shared volume cap', async (t) => {
+  const { controller, win, lines, flags } = scope(
+    t,
+    { ...streaming, rate: 0.75, rateEn: 1.15, pitch: 0.8, pitchEn: 1.05, systemVoice: 'a' },
+    {
+      voiceFor: (language) => (language === 'en-GB' ? 'c' : undefined),
+    },
+  )
+  win.speechSynthesis.getVoices = () => [
+    { lang: 'zh-CN', localService: true, name: 'A', voiceURI: 'a' },
+    { lang: 'en-GB', localService: true, name: 'Daniel', voiceURI: 'b' },
+    { lang: 'en-GB', localService: true, name: 'Chris', voiceURI: 'c' },
+  ]
+  controller.beginStream()
+  controller.stream('早上好。Good morning.')
+  controller.finish('早上好。Good morning.')
+  await endLine(lines[0])
+  assert.deepEqual(
+    lines.map((l) => [l.lang, l.rate, l.pitch, l.voice?.name]),
+    [
+      ['zh-CN', 0.75, 0.8, 'A'],
+      ['en-GB', 1.15, 1.05, 'Chris'],
+    ],
+  )
+  assert.equal(flags.requests, 0)
+  await endLine(lines[1])
+})
+
+test('a language switch cannot silently select an alternate cloud voice', async (t) => {
+  const { controller, win, lines } = scope(
+    t,
+    { autoRead: true, cloudTts: true },
+    { voiceFor: () => 'remote' },
+  )
+  win.speechSynthesis.getVoices = () => [
+    { lang: 'zh-CN', localService: true, name: 'Local', voiceURI: 'local' },
+    { lang: 'en-GB', localService: false, name: 'Cloud', voiceURI: 'remote' },
+  ]
+  controller.reply('你好。Thank you.')
+  await endLine(lines[0])
+  assert.equal(lines[1].voice?.localService, true)
+})
+
+test('bilingual pause is applied between phrases, cancelled on blur and never holds microphone tracks', async (t) => {
+  const { controller, lines, flags, state, win } = scope(t, { ...streaming, bargeIn: true, pause: 120 })
+  controller.beginStream()
+  controller.stream('第一句。第二句。')
+  beginLine(lines[0])
+  await new Promise((resolve) => setImmediate(resolve))
+  await endLine(lines[0])
+  assert.equal(lines.length, 1)
+  assert.equal(flags.stopped, true)
+  assert.equal(state.current.wave, 'none')
+  win.dispatchEvent(new Event('blur'))
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  assert.equal(lines.length, 1)
+  assert.equal(flags.requests, 1)
+})
+
+test('completed replies also honor language-specific punctuation delays', async (t) => {
+  const { controller, lines } = scope(t, { autoRead: true, pauseEn: 75 })
+  controller.reply('First. Second.')
+  await endLine(lines[0])
+  assert.equal(lines.length, 1)
+  for (let i = 0; i < 10 && lines.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(lines[1].text, 'Second.')
+  await endLine(lines[1])
+})
+
+test('mute stops speech, stays latched across stream tail and leaves dictation and cues available', async (t) => {
+  const { controller, settings, flags, lines, state } = scope(t, { ...streaming, sound: true })
+  controller.beginStream()
+  controller.stream('First. More.')
+  settings.muted = true
+  controller.sync()
+  assert.equal(flags.cancelled, 1)
+  controller.preview()
+  controller.reply('Late.')
+  controller.confirmTone()
+  assert.equal(FakeAudio.chirps, 1)
+  await controller.start()
+  assert.equal(state.current.phase, 'listening')
+  settings.muted = false
+  controller.sync()
+  assert.equal(FakeASR.last.aborted, false)
+  FakeASR.last.say('示例文本')
+  controller.finish('First. More.')
+  assert.equal(lines.length, 1)
+  assert.equal(state.current.draft, '示例文本')
+})
+
+test('spoken wake acknowledgement closes the old microphone and re-arms one local instruction only', async (t) => {
+  const events: string[] = []
+  const { controller, flags, state, lines, sent } = scope(
+    t,
+    { localReply: true, sound: false, bargeIn: true, cloudAsr: true },
+    { event: (k) => events.push(k) },
+  )
+  await controller.start(true)
+  const previous = FakeASR.last
+  previous.say('Jarvis')
+  assert.equal(previous.aborted, true)
+  assert.equal(flags.stopped, true)
+  assert.equal(lines[0].text, '我在。')
+  beginLine(lines[0])
+  assert.equal(flags.requests, 1)
+  await endLine(lines[0])
+  assert.equal(flags.requests, 2)
+  assert.notEqual(FakeASR.last, previous)
+  assert.equal(FakeASR.last.processLocally, true)
+  assert.equal(FakeASR.last.continuous, false)
+  assert.equal(state.current.phase, 'listening')
+  FakeASR.last.say('普通听写')
+  assert.equal(state.current.phase, 'confirm')
+  assert.deepEqual(sent, [])
+  assert.deepEqual(events, ['wake', 'speak', 'command'])
+})
+
+test('a cancelled acknowledgement cannot re-arm its microphone or accept a stale callback', async (t) => {
+  const { controller, win, flags, lines } = scope(t, { localReply: true, sound: false })
+  await controller.start(true)
+  FakeASR.last.say('Jarvis')
+  const ended = lines[0].onend!
+  win.dispatchEvent(new Event('blur'))
+  ended.call(lines[0], {} as SpeechSynthesisEvent)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(flags.requests, 1)
+  assert.equal(flags.cancelled, 1)
+})
+
+test('a missing local pack after wake speech cannot redirect to cloud ASR', async (t) => {
+  const { controller, win, flags, lines, state } = scope(t, {
+    localReply: true,
+    sound: false,
+    cloudAsr: true,
+  })
+  await controller.start(true)
+  FakeASR.last.say('贾维斯')
+  win.SpeechRecognition = class extends FakeASR {
+    static status = 'unavailable'
+  }
+  await endLine(lines[0])
+  assert.equal(flags.requests, 1)
+  assert.equal(state.current.phase, 'error')
+})
+
+test('one-breath wake and UI actions do not add another microphone prompt', async (t) => {
+  const { controller, flags, settings, lines } = scope(t, { localReply: true, sound: false, autoSend: true })
+  await controller.start(true)
+  FakeASR.last.say('Jarvis，关闭 HUD')
+  assert.equal(settings.hud, false)
+  assert.equal(lines[0].text, '已调整显示设置。')
+  await endLine(lines[0])
+  assert.equal(flags.requests, 1)
+})
+
+test('local replies bypass remote system voices even with manual cloud opt-in', async (t) => {
+  const { controller, flags, sent, win, state } = scope(t, {
+    localReply: true,
+    cloudTts: true,
+    autoSend: true,
+    sound: false,
+  })
+  win.speechSynthesis.getVoices = () => [{ lang: 'zh-CN', localService: false, name: 'Remote' }]
+  await controller.start()
+  FakeASR.last.say('报告状态')
+  assert.equal(flags.spoken, 0)
+  assert.deepEqual(sent, [])
+  assert.equal(state.current.phase, 'error')
+  await controller.start()
+  assert.equal(state.current.phase, 'listening')
+})
+
+test('simulation reports and controls stay local, with no transcript in event payloads', async (t) => {
+  const events: unknown[][] = []
+  const { controller, state, flags, sent, settings } = scope(
+    t,
+    { effects: false, autoSend: true, sound: false, volume: 0.95 },
+    { event: (...args) => events.push(args) },
+  )
+  for (const text of ['报告状态', '扫描进度', '调高音量', '调低音量', '静音', '取消静音', '开始扫描']) {
+    await controller.start()
+    FakeASR.last.say(text)
+    if (text === '报告状态' || text === '扫描进度')
+      assert.match(state.current.message, /模拟扫描进度百分之64/)
+    if (text === '调高音量') assert.equal(settings.volume, 1)
+    if (text === '调低音量') assert.equal(settings.volume, 0.9)
+    if (text === '静音') assert.equal(settings.muted, true)
+    if (text === '取消静音') assert.equal(settings.muted, false)
+  }
+  assert.deepEqual(sent, [])
+  assert.equal(flags.spoken, 0)
+  assert.equal(flags.scans, 8)
+  assert.equal(events.filter(([key]) => key === 'report').length, 2)
+  assert.ok(
+    events.every((event) => event.length === 1 && ['wake', 'command', 'report'].includes(event[0] as string)),
+  )
+})
+
+test('authorized local clips take priority over a bridge and never receive assistant content', async (t) => {
+  const lookups: string[] = []
+  const bridgeCalls: string[] = []
+  const { controller, flags, state } = scope(
+    t,
+    { localReply: true, sound: false, tts: 'bridge', autoRead: true },
+    {
+      localClip: (text) => {
+        lookups.push(text)
+        return new Blob(['synthetic'])
+      },
+      bridge: async (text) => {
+        bridgeCalls.push(text)
+        return new Blob(['fixture'])
+      },
+    },
+  )
+  await controller.start(true)
+  FakeASR.last.say('Jarvis')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(state.current.phase, 'speaking')
+  assert.deepEqual(lookups, ['我在。'])
+  assert.deepEqual(bridgeCalls, [])
+  FakePlayback.last!.onended?.()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(flags.requests, 2)
+  assert.equal(state.current.phase, 'listening')
+  controller.stop()
+  controller.reply('我的示例文本。')
+  assert.deepEqual(lookups, ['我在。'])
+  assert.deepEqual(bridgeCalls, ['我的示例文本。'])
+})
+
+test('unmatched clips use the approved bridge with language cues, never cloud fallback on error', async (t) => {
+  const params: unknown[] = []
+  const events: string[] = []
+  const { controller, flags, state } = scope(
+    t,
+    {
+      language: 'en-GB',
+      localReply: true,
+      sound: false,
+      tts: 'bridge',
+      cloudTts: true,
+      rateEn: 1.35,
+      pitchEn: 1.15,
+    },
+    {
+      localClip: () => undefined,
+      bridge: async (text, p) => {
+        params.push([text, p.language, p.rate, p.pitch])
+        throw Error('synthetic provider unavailable')
+      },
+      event: (k) => events.push(k),
+    },
+  )
+  await controller.start()
+  FakeASR.last.say('hello')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(params, [['Hello, I am ready.', 'en-GB', 1.35, 1.15]])
+  assert.equal(flags.spoken, 0)
+  assert.equal(state.current.phase, 'error')
+  assert.equal(events.at(-1), 'fault')
+  assert.doesNotMatch(state.current.message, /synthetic/)
+})
+
+test('a browser-local clip can be cancelled and cannot access the external bridge', async (t) => {
+  const { controller, win, flags } = scope(
+    t,
+    { localReply: true, sound: false },
+    { web: true, localClip: () => new Blob(['fixture']) },
+  )
+  await controller.start(true)
+  FakeASR.last.say('Jarvis')
+  await new Promise((resolve) => setImmediate(resolve))
+  const ended = FakePlayback.last!.onended!
+  win.dispatchEvent(new Event('blur'))
+  ended()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(flags.requests, 1)
+  assert.equal(FakePlayback.last!.onended, null)
+  assert.equal(flags.spoken, 0)
+})
+
+test('local playback ramps down in 12 ms while the monitored microphone stops synchronously', async (t) => {
+  const { controller, flags, state } = scope(
+    t,
+    { bargeIn: true, tts: 'bridge' },
+    { bridge: async () => new Blob(['fixture']) },
+  )
+  controller.preview()
+  await new Promise((resolve) => setImmediate(resolve))
+  const source = FakePlayback.last!
+  assert.equal(state.current.wave, 'live')
+  assert.equal(flags.stopped, false)
+  controller.stop()
+  assert.equal(flags.stopped, true)
+  assert.equal(source.onended, null)
+  assert.equal(source.stoppedAt, 0.012)
+  assert.deepEqual(FakeAudio.ramp, [0, 0.012])
+  assert.equal(source.disconnected, false)
+  assert.equal(FakeAudio.closed, 1)
+  source.dispatchEvent(new Event('ended'))
+  assert.equal(source.disconnected, true)
+  assert.equal(FakeAudio.closed, 2)
+  assert.equal(state.current.phase, 'idle')
+})
+
+test('local stop closes immediately on scheduling failure and remains idempotent', async (t) => {
+  const { controller } = scope(t, { tts: 'bridge' }, { bridge: async () => new Blob(['fixture']) })
+  controller.preview()
+  await new Promise((resolve) => setImmediate(resolve))
+  const source = FakePlayback.last!
+  source.stop = () => {
+    throw Error('suspended renderer')
+  }
+  controller.stop()
+  controller.dispose()
+  source.dispatchEvent(new Event('ended'))
+  assert.equal(source.disconnected, true)
+  assert.equal(FakeAudio.closed, 1)
+})
+
+test('missing ended event and page exit each release a fading context exactly once', async (t) => {
+  const { controller, win } = scope(t, { tts: 'bridge' }, { bridge: async () => new Blob(['fixture']) })
+  controller.preview()
+  await new Promise((resolve) => setImmediate(resolve))
+  controller.stop()
+  assert.equal(FakeAudio.closed, 0)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(FakeAudio.closed, 1)
+  controller.preview()
+  await new Promise((resolve) => setImmediate(resolve))
+  controller.dispose()
+  win.dispatchEvent(new Event('pagehide'))
+  assert.equal(FakeAudio.closed, 2)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(FakeAudio.closed, 2)
 })

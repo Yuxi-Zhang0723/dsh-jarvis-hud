@@ -162,6 +162,32 @@ try {
     await flag('本次启用').check()
     await accept('自动朗读新回复')
     await accept('边生成边朗读')
+    await accept('本地简短应答')
+    // Select a tiny, anonymous 10 ms PCM buffer made by this test. It is never a microphone recording.
+    const wav = Buffer.alloc(364)
+    wav.write('RIFF')
+    wav.writeUInt32LE(356, 4)
+    wav.write('WAVEfmt ', 8)
+    wav.writeUInt32LE(16, 16)
+    wav.writeUInt16LE(1, 20)
+    wav.writeUInt16LE(1, 22)
+    wav.writeUInt32LE(16000, 24)
+    wav.writeUInt32LE(32000, 28)
+    wav.writeUInt16LE(2, 32)
+    wav.writeUInt16LE(16, 34)
+    wav.write('data', 36)
+    wav.writeUInt32LE(320, 40)
+    const pack = JSON.stringify({ version: 1, clips: { '我在。': wav.toString('base64') } })
+    const chosen = page.waitForEvent('filechooser')
+    await button('选择本地应答包').click()
+    const fixture = join(folder, 'test.jvpack')
+    await writeFile(fixture, pack)
+    await (await chosen).setFiles(fixture)
+    await page.getByText('1 条', { exact: true }).waitFor()
+    await button('移除应答包').click()
+    await page.getByText('0 条', { exact: true }).waitFor()
+    await flag('本地简短应答').uncheck()
+    await flag('状态日志面板').check()
     await flag('独立仪表面板').check()
     await flag('组合拖动面板').check()
     await close()
@@ -170,6 +196,10 @@ try {
     const anchor = page.locator('[data-jarvis-overlay]')
     const panel = anchor.locator('[data-jv-panel=console]')
     const aux = anchor.locator('[data-jv-panel=instruments]')
+    const journal = anchor.locator('[data-jv-panel=journal]')
+    await journal.waitFor()
+    await button('折叠日志').click()
+    await button('展开日志').click()
     const b = await panel.boundingBox(),
       c = await aux.boundingBox()
     assert.equal(b.x, c.x)
@@ -182,6 +212,7 @@ try {
     await page.waitForTimeout(240)
     assert.equal((await panel.boundingBox()).x, 8)
     assert.equal((await aux.boundingBox()).x, 8)
+    assert.equal((await journal.boundingBox()).x, 8)
     assert.equal((await stats()).spoken.length, 0)
     await send()
     await page.waitForFunction(() => window.results.spoken.length === 1)
@@ -194,6 +225,10 @@ try {
       (await stats()).spoken.map((x) => x.trim()),
       ['第一句话。', '第二句话。'],
     )
+    await journal.getByText('开始播报', { exact: true }).first().waitFor()
+    assert.doesNotMatch(await journal.innerText(), /第一句|第二句|问题/)
+    await button('清空日志').click()
+    assert.equal(await journal.locator('li').count(), 0)
     await page.evaluate(() => {
       const modal = document.createElement('div')
       modal.role = 'menu'
@@ -222,7 +257,7 @@ try {
     assert.equal(record.spoken.length, 3)
     assert.doesNotMatch(
       JSON.stringify(record.store),
-      /用户问题|第一句|第二句|pageAccess|streamRead|autoRead|cloudTts|chatgpt|fixture/,
+      /用户问题|第一句|第二句|pageAccess|streamRead|autoRead|cloudTts|chatgpt|fixture|localReply|jvpack|我在。|V01|开始播报/,
     )
     assert.equal(await page.evaluate(() => localStorage.length), 0)
     assert.deepEqual(problems, [])

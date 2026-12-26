@@ -43,3 +43,8 @@ preferences.json
 *.gguf
 *.tflite
 *.har
+!config/phrases.json
+*.jvpack
+*.jvpack.*
+__pycache__/
+*.pyc

@@ -1,5 +1,17 @@
 import React, { useState, useEffect } from 'react'
-import { bounds, cinema, ultra, performanceMode, shortcut, type Settings, encode, restore } from './settings'
+import {
+  bounds,
+  cinema,
+  ultra,
+  performanceMode,
+  shortcut,
+  keyNames,
+  voiceProfiles,
+  type Settings,
+  encode,
+  restore,
+} from './settings'
+import { ClipControl } from './ClipControl'
 import { useConsent } from './consent'
 import type { Props } from './Panel'
 type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
@@ -7,6 +19,7 @@ const effects: [Flag, string][] = [
   ['hud', 'HUD 背景'],
   ['panel', '悬浮面板'],
   ['diagnostics', '独立仪表面板'],
+  ['journal', '状态日志面板'],
   ['grouped', '组合拖动面板'],
   ['ghost', '闲置面板半隐'],
   ['adaptive', '空闲自动降帧'],
@@ -25,6 +38,14 @@ const effects: [Flag, string][] = [
   ['simulatedMeters', '模拟仪表'],
 ]
 const sliders = {
+  scanEcho: '扫描残影',
+  interference: '微弱干扰',
+  panelDuration: '面板过渡 · ms',
+  pitch: '中文音高',
+  pitchEn: '英文音高',
+  rateEn: '英文语速',
+  pause: '中文句间停顿 · ms',
+  pauseEn: '英文句间停顿 · ms',
   depth: '动态景深',
   ripple: '三维扰动',
   focusGlow: '扫描焦点',
@@ -43,10 +64,11 @@ const sliders = {
   scanSpeed: '扫描速度',
   opacity: '面板不透明度',
   speed: '动画速度',
-  rate: '朗读速度',
+  rate: '中文语速',
   volume: '音量',
 }
-export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failure } }: Props) {
+export function SettingsPage({ runtime: r, state }: Props) {
+  const { settings: s, voice: v, failure, alert } = state
   const consent = useConsent()
   const [configuration, setConfiguration] = useState('')
   const [hint, setHint] = useState('')
@@ -90,6 +112,7 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
               k === 'bargeIn' ||
               k === 'streamRead' ||
               k === 'listenAfterBreak' ||
+              k === 'localReply' ||
               k === 'pageAccess')
           ) {
             consent.ask(k, () => {
@@ -110,7 +133,13 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
       <label key={k} className="jv-slide">
         {sliders[k]}
         <output>
-          {s[k].toFixed(['snap', 'density', 'vadSilence'].includes(k) ? 0 : k === 'vadThreshold' ? 3 : 2)}
+          {s[k].toFixed(
+            ['snap', 'density', 'vadSilence', 'panelDuration', 'pause', 'pauseEn'].includes(k)
+              ? 0
+              : k === 'vadThreshold'
+                ? 3
+                : 2,
+          )}
         </output>
         <input
           type="range"
@@ -123,7 +152,7 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
       </label>
     )
   }
-  const hotkey = (k: 'hudKey' | 'speakKey', label: string) => (
+  const hotkey = (k: (typeof keyNames)[number], label: string) => (
     <label className="jv-line">
       {label}
       <button
@@ -136,7 +165,8 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
           e.stopPropagation()
           const key = shortcut(e)
           if (!key) return
-          if (key === s[k === 'hudKey' ? 'speakKey' : 'hudKey']) return setHint('这两个快捷键不能相同。')
+          if (keyNames.some((name) => name !== k && key === s[name]))
+            return setHint('此组合已被占用，请换一个。')
           r.patch({ [k]: key })
           setHint('快捷键已更新。如果与宿主冲突，请另选组合。')
         }}
@@ -148,10 +178,15 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
   return (
     <section className="jv jv-settings" aria-label="J.A.R.V.I.S. 设置">
       {consent.dialog}
+      {alert && (
+        <p role="alert">
+          {alert} <button onClick={r.dismiss}>收起提示</button>
+        </p>
+      )}
       {failure && <p role="alert">{failure} 已停用皮肤。可先选性能模式，再重新启用。</p>}
       <header>
         <div>
-          <small>J.A.R.V.I.S. &nbsp; / &nbsp; 01</small>
+          <small>J.A.R.V.I.S. &nbsp; / &nbsp; HUD · 1.3</small>
           <h2>{r.web ? '网页全息叠加' : '全息界面'}</h2>
         </div>
         {toggle('enabled', '启用皮肤')}
@@ -175,11 +210,16 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
           <button onClick={() => r.patch(ultra)}>超感模式</button>
           <button onClick={() => r.patch(performanceMode)}>性能模式</button>
         </div>
-        <p>性能模式保留静态网格。特效关闭时，三维、粒子、扫线、光晕和交互动效暂停。</p>
+        <p>
+          电影模式降低转速与光晕，侧重阅读。超感模式增强景深和扫描残影。性能模式保留静态网格。视觉预设不会开启语音或联网。
+        </p>
         <div className="jv-grid">{effects.map(([k, t]) => toggle(k, t))}</div>
         <div className="jv-grid jv-ranges">
           {(
             [
+              'scanEcho',
+              'interference',
+              'panelDuration',
               'depth',
               'ripple',
               'focusGlow',
@@ -208,9 +248,35 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
         <p>
           窗口失焦时暂停动效。开启自适应后，空闲时降至 12 帧。双击标题可复位单块面板，位置只保存在此浏览器。
         </p>
+        {s.journal && (
+          <p>状态日志仅在当前窗口内存中保留最近 32 条时间与事件类型。关闭日志或切换会话会清空内容。</p>
+        )}
         <button onClick={r.resetLayout}>复位全部面板</button>
         <button onClick={r.scan}>预览全屏扫描</button>
         <button onClick={() => r.patch({ panel: true, collapsed: false })}>展开面板</button>
+      </section>
+      <section>
+        <div className="jv-line">
+          <h3>本地提示音</h3>
+          <label className="jv-line">
+            音效风格
+            <select
+              value={s.cueStyle}
+              onChange={(e) => r.patch({ cueStyle: e.target.value === 'clear' ? 'clear' : 'soft' })}
+            >
+              <option value="soft">柔和 · Soft</option>
+              <option value="clear">清晰 · Clear</option>
+            </select>
+          </label>
+          <button disabled={!s.enabled || !s.sound} onClick={() => r.voice.confirmTone()}>
+            试听确认音
+          </button>
+        </div>
+        <p>唤醒、扫描、执行和打断音均在本机合成。关闭「本地提示与扫描音」可单独关闭提示音。</p>
+        <div className="jv-grid">
+          {slide('volume')}
+          {toggle('muted', '静音朗读')}
+        </div>
       </section>
       <section>
         <div className="jv-line">
@@ -264,7 +330,7 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
                   <option value="system">系统优选</option>
                   {!r.web && (
                     <option value="bridge" disabled={!r.hasBridge()}>
-                      本地桥接{r.hasBridge() ? '' : '（未接入）'}
+                      Piper / Coqui 桥接{r.hasBridge() ? '' : '（未接入）'}
                     </option>
                   )}
                 </select>
@@ -276,34 +342,52 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
               {slide('vadSilence')}
               {toggle('bargeIn', '说话打断朗读')}
               {toggle('listenAfterBreak', '打断后本地听写', !s.bargeIn)}
-              {slide('rate')}
-              {slide('volume')}
+              {toggle('localReply', '本地简短应答')}
+              {toggle('adaptiveVolume', '自动平衡语句音量')}
               {toggle('autoRead', '自动朗读新回复', r.web && !s.pageAccess)}
               {toggle('streamRead', '边生成边朗读', !s.autoRead)}
               {!r.web && toggle('autoSend', '跳过确认并自动发送')}
             </div>
-            {s.tts === 'system' && (
-              <label className="jv-line">
-                本次系统音色
-                <select
-                  value={s.systemVoice}
-                  onChange={(e) => r.patch({ systemVoice: e.target.value })}
-                  style={{ maxWidth: '100%' }}
-                >
-                  <option value="">自动优选本地音色</option>
-                  {voices.map((v, i) => (
-                    <option key={i} value={v.voiceURI}>
-                      {v.localService ? '本地' : '云端'} · {v.name} ({v.lang})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+            {s.localReply && <ClipControl runtime={r} state={state} />}
+            <div className="jv-tuning">
+              <div className="jv-line">
+                <h3>{s.language === 'zh-CN' ? '中文 · 沉静' : 'English · UK'}</h3>
+                <button onClick={() => r.patch(voiceProfiles)}>恢复双语预设</button>
+              </div>
+              <div className="jv-grid jv-ranges">
+                {s.language === 'zh-CN'
+                  ? (['rate', 'pitch', 'pause'] as const).map(slide)
+                  : (['rateEn', 'pitchEn', 'pauseEn'] as const).map(slide)}
+              </div>
+              <p>
+                语言切换时各自保留调校值。声音名称仅在本次启用中保留，音高与语速受所选引擎支持程度限制。自动平衡只会轻微降低较强语句的音量。
+              </p>
+              {s.tts === 'system' && (
+                <label className="jv-line">
+                  本次系统音色
+                  <select
+                    value={s.systemVoice}
+                    onChange={(e) => r.patch({ systemVoice: e.target.value })}
+                    style={{ maxWidth: '100%' }}
+                  >
+                    <option value="">自动优选本地音色</option>
+                    {voices.map((v, i) => (
+                      <option key={i} value={v.voiceURI}>
+                        {v.localService ? '本地' : '云端'} · {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
             <p>
               灵敏度越高，唤醒所需置信度越低。发声阈值越高，越不易被噪音触发。端点检测在说话后持续静音时提前收音。打断后请等提示再说下一句。只在前台按次启动，失焦即停止。
               {r.web ? '页面适配关闭时仍可控制皮肤。' : '自动发送可能触发 DSH 工具操作。'}
             </p>
-            <button onClick={() => r.voice.preview()}>试听</button>
+            <button disabled={s.muted} onClick={() => r.voice.preview()}>
+              试听
+            </button>
+            <button onClick={() => r.voice.report()}>模拟状态汇报</button>
             <button onClick={r.stop}>停止</button>
             <button onClick={() => consent.ask('install', () => void r.voice.installLanguage())}>
               准备本地语言包（可能联网）
@@ -328,6 +412,8 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failu
         <div className="jv-grid">
           {hotkey('hudKey', '切换背景')}
           {hotkey('speakKey', '语音输入 / 停止')}
+          {hotkey('wakeKey', '唤醒 Jarvis')}
+          {hotkey('muteKey', '静音 / 恢复朗读')}
         </div>
         <details>
           <summary>本机配置备份与恢复</summary>

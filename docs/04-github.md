@@ -32,7 +32,7 @@ git push -u origin improve-hud
 git init -b main
 git add -- .gitattributes .gitignore .prettierrc.json LICENSE README.md THIRD_PARTY.md \
   package.json package-lock.json tsconfig.json cordis.patch.yml icon.svg \
-  config/voice.example.json locale src web tests scripts lib docs
+  config/voice.example.json config/phrases.json locale src web tests scripts lib docs
 git diff --cached --stat
 git diff --cached --check
 git commit -m "Initialize Cordis HUD"

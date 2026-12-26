@@ -1,9 +1,20 @@
 import { type SessionStatus } from './session'
 import { VoiceController, idleVoice, type VoiceAction, type VoiceState } from './voice'
-import { defaults, encode, permissionsOff, preferenceKey, restore, shortcut, type Settings } from './settings'
+import {
+  defaults,
+  encode,
+  permissionsOff,
+  preferenceKey,
+  restore,
+  shortcut,
+  keyNames,
+  type Settings,
+} from './settings'
 import { modalVisible } from './layout'
 import { saveLayout } from './placement'
 import type { Platform } from './platform'
+
+import { record, type JournalEntry, type EventName } from './journal'
 
 interface Pending {
   kind: 'sendDraft' | 'clear'
@@ -18,6 +29,9 @@ interface Snapshot {
   layoutRevision: number
   pending?: Pending
   notice?: string
+  clipCount: number
+  alert: string
+  journal: readonly JournalEntry[]
   failure: string
 }
 export function createRuntime(platform: Platform) {
@@ -35,17 +49,44 @@ export function createRuntime(platform: Platform) {
     scan: 0,
     quick: false,
     layoutRevision: 0,
+    clipCount: 0,
+    alert: '',
+    journal: [],
     failure: '',
   }
+  let alertSource: 'microphone' | 'graphics' | undefined
   let disposed = false
+  // Voice names may reveal installed software. Keep both language selections in memory only.
+  let clips = new Map<string, Blob>()
+  const timbres = new Map<Settings['language'], string>()
   const listeners = new Set<() => void>()
   function publish(delta: Partial<Snapshot>) {
     if (disposed) return
     state = { ...state, ...delta }
     for (const f of listeners) f()
   }
+  function event(kind: EventName) {
+    if (!disposed && s.enabled && s.journal) publish({ journal: record(state.journal, kind) })
+  }
+  function clearJournal() {
+    publish({ journal: [] })
+  }
+  function degrade(message: string) {
+    if (disposed || !s.enabled) return
+    alertSource = 'graphics'
+    publish({ alert: message })
+    event('flat')
+  }
+  function micDenied() {
+    if (disposed || !s.enabled) return
+    patch({ voice: false })
+    alertSource = 'microphone'
+    publish({ alert: '麦克风未获授权。已关闭语音，界面与键盘仍可使用。' })
+    event('fault')
+  }
   function scan() {
     if (s.enabled && s.hud && s.effects && s.motion && !document.hidden && document.hasFocus()) {
+      event('scan')
       publish({ scan: state.scan + 1 })
       if (s.sound) voice.scanTone()
     }
@@ -61,7 +102,10 @@ export function createRuntime(platform: Platform) {
     // Network boundary. DSH may reach a model. A web page can see a draft even before it is sent.
     send: (text) =>
       s.enabled && s.voice && !s.collapsed && s.panel && (!web || s.pageAccess) && session.send(text),
-    fallback,
+    fallback: micDenied,
+    voiceFor: (lang) => timbres.get(lang),
+    localClip: (text) => (s.enabled && s.voice && s.localReply && !s.muted ? clips.get(text) : undefined),
+    event,
     update: (v) => publish({ voice: v }),
     bridge: platform.bridge,
   })
@@ -77,6 +121,7 @@ export function createRuntime(platform: Platform) {
         s.panel &&
         !s.collapsed &&
         s.autoRead &&
+        !s.muted &&
         !document.hidden &&
         document.hasFocus() &&
         !modalVisible() &&
@@ -90,7 +135,7 @@ export function createRuntime(platform: Platform) {
       read: (text) => voice.reply(text),
       onSwitch: () => {
         voice.stop()
-        publish({ pending: undefined, notice: '' })
+        publish({ pending: undefined, notice: '', journal: [] })
       },
     },
     () => s,
@@ -154,6 +199,8 @@ export function createRuntime(platform: Platform) {
     if (disposed || !s.enabled) return
     // Keep only the native settings entry so the user can choose how to retry.
     s = { ...s, ...permissionsOff, enabled: false, pageAccess: false, tts: 'system' }
+    timbres.clear()
+    clips.clear()
     clearPulses()
     voice.sync()
     session.syncAccess(true)
@@ -163,7 +210,15 @@ export function createRuntime(platform: Platform) {
     } catch {
       /* blocked storage */
     }
-    publish({ settings: s, quick: web, pending: undefined, failure: message })
+    publish({
+      settings: s,
+      quick: web,
+      pending: undefined,
+      failure: message,
+      clipCount: 0,
+      alert: '',
+      journal: [],
+    })
   }
   function resetLayout() {
     saveLayout({}, storage)
@@ -171,10 +226,15 @@ export function createRuntime(platform: Platform) {
   }
   function patch(delta: Partial<Settings>) {
     if (disposed) return
-    if (delta.language !== undefined || delta.cloudTts !== undefined || delta.tts !== undefined)
-      s = { ...s, systemVoice: '' }
     const before = s
     s = { ...s, ...delta }
+    if (delta.cloudTts !== undefined || delta.tts !== undefined) {
+      timbres.clear()
+      s.systemVoice = ''
+    } else if (delta.language && delta.language !== before.language) {
+      timbres.set(before.language, before.systemVoice)
+      s.systemVoice = timbres.get(s.language) ?? ''
+    }
     if (!s.enabled) s.pageAccess = false
     if (web) {
       s.autoSend = false
@@ -188,6 +248,8 @@ export function createRuntime(platform: Platform) {
       if (delta.panel === false) Object.assign(s, permissionsOff, { tts: 'system' })
       else s.panel = true
     }
+    if (!s.voice) timbres.clear()
+    if (!s.localReply) clips.clear()
     if (
       !s.panel ||
       s.collapsed ||
@@ -213,11 +275,20 @@ export function createRuntime(platform: Platform) {
     }
     publish({
       settings: s,
+      clipCount: clips.size,
       failure: s.enabled ? '' : state.failure,
+      alert:
+        !s.enabled ||
+        (delta.voice === true && alertSource === 'microphone') ||
+        (delta.reactor === false && alertSource === 'graphics')
+          ? ''
+          : state.alert,
+      journal: !s.enabled || !s.journal ? [] : state.journal,
       pending: s.enabled && s.panel && !s.collapsed && s.voice ? state.pending : undefined,
       notice: s.voice ? state.notice : '',
       quick: state.quick && (web || (s.enabled && s.panel && !s.collapsed)),
     })
+    if (before.muted !== s.muted) event(s.muted ? 'mute' : 'unmute')
   }
   function start(wake = false) {
     if (
@@ -242,7 +313,26 @@ export function createRuntime(platform: Platform) {
     )
       return
     const key = shortcut(e)
-    if (!key || (key !== s.hudKey && key !== s.speakKey) || modalVisible()) return
+    if (
+      !key ||
+      !keyNames.some((k) => s[k] === key) ||
+      modalVisible() ||
+      (web && state.quick) ||
+      state.pending ||
+      scope.querySelector('dialog.jv-notice[open]')
+    )
+      return
+    if (key === s.muteKey) {
+      e.preventDefault()
+      patch({ muted: !s.muted })
+      return
+    }
+    if (key === s.wakeKey && s.voice) {
+      e.preventDefault()
+      if (state.voice.phase === 'wake') stop()
+      else start(true)
+      return
+    }
     if (key === s.hudKey) {
       e.preventDefault()
       patch({ hud: !s.hud })
@@ -307,6 +397,16 @@ export function createRuntime(platform: Platform) {
     window.removeEventListener('pointerdown', pulse)
     clearPulses()
     listeners.clear()
+    timbres.clear()
+    clips.clear()
+    state = {
+      ...state,
+      clipCount: 0,
+      journal: [],
+      pending: undefined,
+      voice: idleVoice,
+      settings: { ...s, ...permissionsOff, pageAccess: false },
+    }
     voice.dispose()
     session.dispose()
     layer.dispose()
@@ -331,6 +431,16 @@ export function createRuntime(platform: Platform) {
     },
     patch,
     fallback,
+    loadClips(next: Map<string, Blob>) {
+      if (disposed || !s.enabled || !s.voice || !s.localReply) return
+      stop()
+      clips.clear()
+      clips = next
+      publish({ clipCount: clips.size })
+    },
+    clearJournal,
+    degrade,
+    dismiss: () => publish({ alert: '' }),
     resetLayout,
     voice,
     session,
@@ -350,6 +460,7 @@ export function createRuntime(platform: Platform) {
     hasBridge: () => !!platform.hasBridge?.(),
     openNative: () => !!platform.openNative?.(),
     reset() {
+      publish({ alert: '', journal: [] })
       voice.stop()
       resetLayout()
       patch({ ...defaults })

@@ -1,5 +1,6 @@
 import type { Settings } from '../settings'
 import type { Motion } from './animation'
+import { etching, dial, meter, showMeter } from './instrument'
 import { depthRings, pageEdges, sweep, polyline as stroke } from './optics'
 
 type Surface = CanvasRenderingContext2D
@@ -206,7 +207,7 @@ function gauge(ctx: Surface, side: number) {
   ctx.restore()
 }
 
-export function drawPlate(ctx: Surface, view: View, settings: Settings) {
+export function drawPlate(ctx: Surface, view: View, settings: Settings, fallback: boolean) {
   const { w, h, side } = view
   const liveCore = settings.effects && settings.reactor
   const intensity = settings.effects && settings.glow ? settings.intensity : 0
@@ -216,6 +217,7 @@ export function drawPlate(ctx: Surface, view: View, settings: Settings) {
     ctx.clearRect(0, 0, w, h)
     ctx.translate(view.cx, view.cy)
     const traces = settings.grid ? pageEdges(ctx, view) : []
+    if (liveCore && fallback) etching(ctx, view)
     ctx.restore()
     return traces
   }
@@ -244,6 +246,7 @@ export function drawPlate(ctx: Surface, view: View, settings: Settings) {
   }
   const traces = settings.grid ? drawGrid(ctx, view) : []
   if (liveCore) gauge(ctx, side)
+  if (liveCore && fallback) etching(ctx, view)
   if (settings.effects && settings.scanlines) {
     ctx.fillStyle = '#4aaee409'
     for (let y = -view.cy; y < h - view.cy; y += 4) ctx.fillRect(-view.cx, y, w, 1)
@@ -267,17 +270,23 @@ export function drawMotion(
   traces: Trace[],
   clock: Motion,
   scan: number,
+  fallback: boolean,
 ) {
-  const { time, boost } = clock
+  const { boost, quality } = clock
   const { w, h, floating, light } = view
   ctx.clearRect(0, 0, w, h)
   ctx.save()
   ctx.translate(view.cx, view.cy)
-  if (!floating && settings.reactor) depthRings(ctx, view, settings, clock)
+  if (settings.reactor && fallback) dial(ctx, view, settings, clock)
+  if (!floating && settings.reactor && quality > 0.46) depthRings(ctx, view, settings, clock)
   if (!floating && settings.glow && settings.reactor && settings.intensity) {
     const pulse = (0.55 + 0.42 * Math.sin(clock.pulse * 1.35) + boost * 0.12) * settings.intensity
     ctx.globalCompositeOperation = 'lighter'
-    wash(ctx, view.side * (0.145 + 0.005 * clock.disturbance(settings.ripple)), '#42e7ff', pulse * 0.22)
+    wash(ctx, view.side * (0.145 + 0.005 * clock.disturbance(settings.ripple)), '#71ceff', pulse * 0.22)
+    if (quality > 0.58) {
+      const energy = clock.energy(settings.ripple)
+      wash(ctx, view.side * (0.077 + 0.005 * energy), '#dbf7ff', pulse * 0.19)
+    }
     if (settings.ripple && settings.pulse) {
       const travel = (clock.pulse * 0.35) % 1
       ctx.beginPath()
@@ -309,12 +318,12 @@ export function drawMotion(
       ctx.beginPath()
       ctx.arc(x, y, r, 0, tau)
       ctx.fill()
-      if (settings.glow) {
+      if (settings.glow && quality > 0.5) {
         ctx.globalAlpha *= 0.14 * settings.intensity
         ctx.beginPath()
         ctx.arc(x, y, r * (2.65 + Math.abs(1 - z) * 2.2), 0, tau)
         ctx.fill()
-        if (settings.drift && p.speed > 0.65 && z > 1) {
+        if (quality > 0.75 && settings.drift && p.speed > 0.65 && z > 1) {
           const length = speed * (0.27 + boost * 0.18)
           stroke(
             ctx,
@@ -344,7 +353,7 @@ export function drawMotion(
     const head = project(t)
     const colour = i % 7 ? (light ? '#00688c' : cyan) : light ? '#b5570c' : warm
     const alpha = Math.sin((phase * Math.PI) / 3) * (floating ? 0.5 : 0.78)
-    if (settings.glow) {
+    if (settings.glow && quality > 0.68) {
       ctx.globalAlpha = alpha * 0.12 * settings.intensity
       stroke(ctx, [project(Math.max(0, t - 0.2)), head], colour, 3.2)
     }
@@ -352,68 +361,12 @@ export function drawMotion(
     stroke(ctx, [project(Math.max(0, t - 0.12)), head], colour, 1.1)
     ctx.fillStyle = light ? colour : '#d8ffff'
     ctx.fillRect(head[0] - 1, head[1] - 1, 2, 2)
-    if (t > 0.26) {
+    if (quality > 0.52 && t > 0.26) {
       ctx.globalAlpha *= 0.55
       stroke(ctx, [project(t - 0.26), project(t - 0.21)], colour, 0.8)
     }
   }
   ctx.restore()
-  // A compact, wholly synthetic signal strip. Omit it in tight or active reading layouts.
-  if (
-    !floating &&
-    settings.simulatedMeters &&
-    settings.reactor &&
-    view.cy < h * 0.45 &&
-    w - view.cx > view.side * 0.55 + 254
-  ) {
-    const x = Math.round(2 * view.cx - w + 40),
-      y = Math.round(view.cy - 45)
-    ctx.save()
-    ctx.translate(x, y)
-    ctx.fillStyle = '#031426d9'
-    ctx.fillRect(-10, -18, 140, 116)
-    stroke(
-      ctx,
-      [
-        [-10, 2],
-        [-10, -18],
-        [24, -18],
-      ],
-      '#2185a9',
-    )
-    stroke(
-      ctx,
-      [
-        [96, 98],
-        [130, 98],
-        [130, 78],
-      ],
-      '#2185a9',
-    )
-    ctx.font = '10px ui-monospace, monospace'
-    ctx.fillStyle = '#78c2df'
-    ctx.fillText('ARC  /  SIMULATED', 0, 1)
-    ctx.fillStyle = '#d0f4ff'
-    ctx.font = '19px ui-monospace, monospace'
-    ctx.fillText((91.7 + 2.2 * Math.sin(time * 0.48)).toFixed(1) + ' %', 0, 28)
-    for (let i = 0; i < 32; i++) {
-      const strength = 0.5 + 0.25 * Math.cos(i * 0.42 - time * 1.6) + 0.16 * Math.sin(i * 1.9 + time)
-      const level = Math.round(3 + 26 * strength)
-      ctx.fillStyle = i === 23 ? warm : i < 23 ? '#30cbe0ae' : '#226685'
-      ctx.fillRect(i * 3.75, 67 - level, 2, level)
-    }
-    ctx.fillStyle = '#87bad2'
-    ctx.font = '10px ui-monospace, monospace'
-    ctx.fillText(
-      'COIL  ' +
-        String(1 + (Math.floor(time * 2) % 12)).padStart(2, '0') +
-        '    ' +
-        (3.2 + 0.1 * Math.cos(time)).toFixed(2) +
-        ' MW',
-      0,
-      85,
-    )
-    ctx.restore()
-  }
-  sweep(ctx, view, settings, time, scan)
+  if (showMeter(view, settings)) meter(ctx, view, clock)
+  sweep(ctx, view, settings, clock, scan)
 }

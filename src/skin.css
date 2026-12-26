@@ -78,9 +78,6 @@ body:has([data-jv-fx]) :is([data-composer-card], [data-message-bubble], [role='d
     background-size: 280% 100%;
     animation: jvGlint calc(0.68s / var(--jv-speed)) ease-out 1 both;
   }
-  body:has([data-jv-stream]) [data-chat-flow] [data-streaming='true'] {
-    animation: jvIn calc(0.52s / var(--jv-speed)) cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  }
 }
 @keyframes jvGlint {
   from {
@@ -90,18 +87,8 @@ body:has([data-jv-fx]) :is([data-composer-card], [data-message-bubble], [role='d
     background-position: 0 0;
   }
 }
-@keyframes jvIn {
-  from {
-    opacity: 0.3;
-    filter: blur(1.8px);
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    filter: none;
-    transform: none;
-  }
-}
+/* Assistant line sweeps use transient background layers in entrance.ts.
+   Keep host text fully visible, including when motion is unavailable. */
 /* Keep the native composer in the layout flow. Reserve a separate visual centre on the blank home. */
 [data-jv-zone] {
   position: fixed;

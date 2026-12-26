@@ -2,7 +2,8 @@ import React, { useLayoutEffect, useRef } from 'react'
 import {
   normalize,
   magnet,
-  groupSize,
+  stacked,
+  panelNames,
   place,
   readLayout,
   saveLayout,
@@ -74,26 +75,22 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number, g
           const rect = visibleBox(n)
           if (rect) obstacles.push(rect)
         }
-      const [primary, secondary] = panels
-      let stack: Box | undefined
-      if (!modal && grouped && primary && secondary) {
-        const size = groupSize(primary.getBoundingClientRect(), secondary.getBoundingClientRect())
-        stack = place('console', size, view(), obstacles, positions.console)
-      }
-      // A stack may split to protect the composer whenever vertical space runs out.
-      // The voice console has precedence over auxiliary instruments.
-      for (const panel of panels) {
+      const rects = Array.from(panels, (p) => p.getBoundingClientRect())
+      const { size: stackSize, offsets } = stacked(rects)
+      const anchor = panels[0]?.dataset.jvPanel as PanelId
+      const stack =
+        !modal && grouped && panels.length > 1
+          ? place(anchor, stackSize, view(), obstacles, positions[anchor])
+          : undefined
+      // The primary console always wins. Fall back to safe independent boxes when space runs out.
+      for (const [index, panel] of panels.entries()) {
         const id = panel.dataset.jvPanel as PanelId
-        const { width, height } = panel.getBoundingClientRect()
+        const { width, height } = rects[index]
         const size = { width, height }
         const box = modal
           ? undefined
           : stack
-            ? {
-                ...size,
-                x: stack.x,
-                y: stack.y + (id === 'console' ? 0 : primary.getBoundingClientRect().height + 8),
-              }
+            ? { ...size, x: stack.x, y: stack.y + offsets[index] }
             : place(id, size, view(), obstacles, positions[id])
         panel.style.visibility = box ? 'visible' : 'hidden'
         panel.toggleAttribute('inert', !box)
@@ -156,9 +153,10 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number, g
       const hit = grip(e)
       if (!hit || !e.isPrimary || e.button !== 0 || drag) return
       const base = grouped
-        ? (parent.querySelector<HTMLElement>('[data-jv-panel=console]') ?? hit.panel)
+        ? (parent.querySelector<HTMLElement>('[data-jv-panel]:not([inert])') ?? hit.panel)
         : hit.panel
       const b = base.getBoundingClientRect()
+      parent.dataset.dragging = 'true'
       hit.g.setPointerCapture(e.pointerId)
       drag = {
         id: base.dataset.jvPanel as PanelId,
@@ -178,8 +176,13 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number, g
         '[data-jv-panel]:not([data-jv-panel="' + drag.id + '"]):not([inert])',
       )
       const peer = neighbour?.getBoundingClientRect()
-      const size =
-        grouped && peer ? groupSize(panel.getBoundingClientRect(), peer) : panel.getBoundingClientRect()
+      const size = grouped
+        ? stacked(
+            Array.from(parent.querySelectorAll<HTMLElement>('[data-jv-panel]:not([inert])'), (p) =>
+              p.getBoundingClientRect(),
+            ),
+          ).size
+        : panel.getBoundingClientRect()
       const pos = magnet(
         { x: e.clientX - drag.dx, y: e.clientY - drag.dy },
         size,
@@ -196,14 +199,14 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number, g
       if (wantsUpdate) saveLayout(positions, r.storage)
       wantsUpdate = false
       drag = undefined
+      delete parent.dataset.dragging
     }
     function reset(e: MouseEvent) {
       const hit = grip(e)
       if (hit) {
         delete positions[hit.id]
         if (grouped) {
-          delete positions.console
-          delete positions.instruments
+          for (const name of panelNames) delete positions[name]
         }
         saveLayout(positions, r.storage)
         schedule(true)
@@ -255,6 +258,7 @@ export function useSafetyLayout(r: Runtime, active: boolean, revision: number, g
     run()
     return () => {
       clearTimeout(settle)
+      delete parent.dataset.dragging
       unsubscribe()
       controller.abort()
       bounds.disconnect()
