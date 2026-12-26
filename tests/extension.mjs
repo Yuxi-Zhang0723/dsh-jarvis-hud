@@ -48,13 +48,34 @@ const ctx = await chromium.launchPersistentContext('', {
 })
 try {
   if (!process.env.FIXTURE_ONLY) {
-    const worker =
-      ctx.serviceWorkers()[0] ??
-      (await ctx.waitForEvent('serviceworker', { timeout: process.env.CI ? 30000 : 10000 }))
-    const manifest = await worker.evaluate(() => chrome.runtime.getManifest())
-    assert.equal(manifest.version, version)
-    assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage'])
-    assert.equal(await worker.evaluate(() => chrome.action.onClicked.hasListeners()), true)
+    // Chromium can announce other workers first or expose the target before
+    // it has installed the extension APIs. Wait for this ZIP's toolbar handler.
+    const ours = (w) => /^chrome-extension:\/\/[a-p]{32}\/worker\.js$/.test(w.url())
+    const deadline = Date.now() + 30000
+    let registration
+    while (Date.now() < deadline) {
+      const worker = ctx.serviceWorkers().find(ours)
+      if (worker) {
+        registration = await worker.evaluate(() => {
+          const api = globalThis.chrome
+          if (!api?.runtime?.getManifest || !api.action?.onClicked?.hasListeners()) return null
+          const { name, version, permissions, background } = api.runtime.getManifest()
+          return { name, version, permissions, worker: background?.service_worker }
+        })
+        if (registration) break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    assert.deepEqual(
+      registration,
+      {
+        name: JSON.parse(new TextDecoder().decode(files['manifest.json'])).name,
+        version,
+        permissions: ['activeTab', 'scripting', 'storage'],
+        worker: 'worker.js',
+      },
+      'Expected this extension to register its toolbar listener with the declared permissions',
+    )
     console.info('PASS browser loaded unpacked ZIP, MV3 worker, action and declared permissions')
   }
   const problems = []
