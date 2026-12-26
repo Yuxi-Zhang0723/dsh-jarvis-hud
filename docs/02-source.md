@@ -1,0 +1,15 @@
+# 第二步 · 源码与私有配置的边界
+
+| 可以提交的路径 | 职责 |
+| --- | --- |
+| src/index.ts、src/client.tsx | Host 发现、Client 插槽注册、主题和会话生命周期 |
+| src/runtime.ts、src/settings.ts、src/session.ts | 状态、快捷键、偏好白名单、主会话订阅与文本队列 |
+| src/theme.ts、src/skin.css、src/controls.css、src/css.d.ts | 原生变量和皮肤的限定样式 |
+| src/hud/Background.tsx、plate.ts、reactor.ts | 帧调度、矢量绘制、三维几何、资源回收 |
+| src/Panel.tsx、src/SettingsPage.tsx | 状态、模拟进度、波形、拖拽、折叠、参数、按次权限和音色 |
+| src/voice/index.ts、speech.ts、audio.ts | 唤醒、语言能力协商、指令、朗读、本地桥接与音频分析 |
+| src/voice/voice.test.ts、tests、scripts | 回归测试、真实 WebUI 集成、构建与发行文件检查 |
+| config/voice.example.json | 始终留空的合法结构样例 |
+| lib、locale、icon.svg、包清单、锁文件、补丁、说明与许可 | Git 安装所需构建产物及使用信息 |
+
+**仅在本机保留** `private/voice.local.json`、模型、录音、API 地址、密钥、自定义音色参数、个人路径、.env 文件及日志。项目已设置 .gitignore。实际配置文件不会被分发。离线提供方直接读取这份私有文件，皮肤只接收合成音频。若曾误提交秘密，新增忽略规则不能撤销已有历史，应立即撤销或轮换相关密钥并处理历史记录。

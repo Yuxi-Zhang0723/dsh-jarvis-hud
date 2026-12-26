@@ -1,0 +1,251 @@
+import React, { useState, useEffect } from 'react'
+import { bounds, cinema, performanceMode, shortcut, type Settings } from './settings'
+import type { Props } from './Panel'
+type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
+const effects: [Flag, string][] = [
+  ['hud', 'HUD 背景'],
+  ['panel', '悬浮面板'],
+  ['effects', '特效总开关'],
+  ['motion', '动态效果'],
+  ['reactor', '三维反应堆'],
+  ['grid', '电路网格'],
+  ['scanlines', '周期扫描线'],
+  ['particles', '粒子'],
+  ['glow', '光晕'],
+  ['click', '点击脉冲'],
+  ['hover', '悬浮流光'],
+  ['stream', '流式入场'],
+  ['replyScan', '回复扫描'],
+  ['telemetry', '模拟仪表'],
+]
+const sliders = {
+  spin: '反应堆转速',
+  drift: '粒子速度',
+  flow: '电路流速',
+  pulse: '光晕频率',
+  interactionSpeed: '交互动效速度',
+  intensity: '光晕强度',
+  density: '粒子数量',
+  scanSpeed: '扫描速度',
+  opacity: '面板不透明度',
+  speed: '动画速度',
+  rate: '朗读速度',
+  volume: '音量',
+}
+export function SettingsPage({ runtime: r, state: { settings: s, voice: v } }: Props) {
+  const [hint, setHint] = useState('')
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  useEffect(() => {
+    const synth = window.speechSynthesis
+    if (!s.voice || s.tts !== 'system' || !synth || typeof synth.getVoices !== 'function') {
+      setVoices([])
+      return
+    }
+    const list = () =>
+      setVoices(
+        synth
+          .getVoices()
+          .filter(
+            (v) =>
+              v.lang.slice(0, 2).toLowerCase() === s.language.slice(0, 2) &&
+              (v.localService === true || (s.cloudTts && v.localService === false)),
+          ),
+      )
+    list()
+    synth.addEventListener?.('voiceschanged', list)
+    return () => synth.removeEventListener?.('voiceschanged', list)
+  }, [s.voice, s.language, s.cloudTts, s.tts])
+  const toggle = (k: Flag, label: string, disabled = false) => (
+    <label className="jv-toggle" key={k}>
+      {label}
+      <input
+        type="checkbox"
+        checked={s[k]}
+        disabled={disabled}
+        onChange={(e) => r.patch({ [k]: e.currentTarget.checked })}
+      />
+    </label>
+  )
+  const slide = (k: keyof typeof bounds) => {
+    const [min, max, step] = bounds[k]
+    return (
+      <label key={k} className="jv-slide">
+        {sliders[k]}
+        <output>{s[k].toFixed(k === 'density' ? 0 : 2)}</output>
+        <input
+          type="range"
+          value={s[k]}
+          min={min}
+          max={max}
+          step={step}
+          onChange={(e) => r.patch({ [k]: e.currentTarget.valueAsNumber })}
+        />
+      </label>
+    )
+  }
+  const hotkey = (k: 'hudKey' | 'speakKey', label: string) => (
+    <label className="jv-line">
+      {label}
+      <button
+        type="button"
+        data-jv-capture=""
+        onFocus={() => setHint('按下带 Ctrl、Alt 或 Meta 的字母组合键。')}
+        onKeyDown={(e) => {
+          if (e.key === 'Tab' || e.key === 'Escape') return
+          e.preventDefault()
+          e.stopPropagation()
+          const key = shortcut(e)
+          if (!key) return
+          if (key === s[k === 'hudKey' ? 'speakKey' : 'hudKey']) return setHint('这两个快捷键不能相同。')
+          r.patch({ [k]: key })
+          setHint('快捷键已更新。如果与宿主冲突，请另选组合。')
+        }}
+      >
+        {s[k]}
+      </button>
+    </label>
+  )
+  return (
+    <section className="jv jv-settings" aria-label="J.A.R.V.I.S. 设置">
+      <header>
+        <div>
+          <small>J.A.R.V.I.S. &nbsp; / &nbsp; 01</small>
+          <h2>全息界面</h2>
+        </div>
+        {toggle('enabled', '启用皮肤')}
+      </header>
+      <section>
+        <div className="jv-line">
+          <h3>外观与动效</h3>
+          <button onClick={() => r.patch(cinema)}>电影模式</button>
+          <button onClick={() => r.patch(performanceMode)}>性能模式</button>
+        </div>
+        <p>性能模式保留静态网格。特效关闭时，三维、粒子、扫线、光晕和交互动效暂停。</p>
+        <div className="jv-grid">{effects.map(([k, t]) => toggle(k, t))}</div>
+        <div className="jv-grid jv-ranges">
+          {(
+            [
+              'intensity',
+              'density',
+              'scanSpeed',
+              'opacity',
+              'speed',
+              'spin',
+              'drift',
+              'flow',
+              'pulse',
+              'interactionSpeed',
+            ] as const
+          ).map(slide)}
+          <label className="jv-line">
+            目标帧率
+            <select value={s.fps} onChange={(e) => r.patch({ fps: e.target.value === '30' ? 30 : 60 })}>
+              <option>30</option>
+              <option>60</option>
+            </select>
+          </label>
+        </div>
+        <button onClick={r.scan}>预览全屏扫描</button>
+        <button onClick={() => r.patch({ panel: true, collapsed: false })}>展开面板</button>
+      </section>
+      <section>
+        <div className="jv-line">
+          <h3>语音交互</h3>
+          {toggle('voice', '本次启用', !s.enabled)}
+        </div>
+        <p>
+          DSH 原生输入由宿主管理。请先指定 SenseVoice 本地模型，自动模式可能使用云端。皮肤不会替你开始录音。
+        </p>
+        <button
+          onClick={() => {
+            if (!r.openNative()) setHint('请在 DSH 插件管理中查找「语音输入」。')
+          }}
+        >
+          前往 DSH 原生语音
+        </button>
+        {s.voice && (
+          <>
+            <div className="jv-grid">
+              <label className="jv-line">
+                语言
+                <select
+                  value={s.language}
+                  onChange={(e) => r.patch({ language: e.target.value === 'zh-CN' ? 'zh-CN' : 'en-GB' })}
+                >
+                  <option value="zh-CN">中文</option>
+                  <option value="en-GB">English · UK</option>
+                </select>
+              </label>
+              <label className="jv-line">
+                音源
+                <select
+                  value={s.tts}
+                  onChange={(e) => r.patch({ tts: e.target.value === 'system' ? 'system' : 'bridge' })}
+                >
+                  <option value="system">系统优选</option>
+                  <option value="bridge" disabled={!r.hasBridge()}>
+                    本地桥接{r.hasBridge() ? '' : '（未接入）'}
+                  </option>
+                </select>
+              </label>
+              {slide('rate')}
+              {slide('volume')}
+              {toggle('autoRead', '自动读出完成的回复')}
+              {toggle('autoSend', '跳过确认并自动发送')}
+            </div>
+            {s.tts === 'system' && (
+              <label className="jv-line">
+                本次系统音色
+                <select
+                  value={s.systemVoice}
+                  onChange={(e) => r.patch({ systemVoice: e.target.value })}
+                  style={{ maxWidth: '100%' }}
+                >
+                  <option value="">自动优选本地音色</option>
+                  {voices.map((v, i) => (
+                    <option key={i} value={v.voiceURI}>
+                      {v.localService ? '本地' : '云端'} · {v.name} ({v.lang})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <p>
+              普通语音默认先核对再发送。自动发送可触发 DSH
+              工具操作。唤醒只在前台按次启动，失焦或切换会话即停止。
+            </p>
+            <button onClick={() => r.voice.preview()}>试听</button>
+            <button onClick={r.voice.stop}>停止</button>
+            <button onClick={() => void r.voice.installLanguage()}>准备本地语言包（可能联网）</button>
+            <p role="status">{v.message}</p>
+            <div className="jv-risk">
+              <b>云端权限 · 仅本次</b>
+              <p>允许在本地能力不可用时，浏览器服务商处理录音或朗读文本。两个开关独立，唤醒始终限本地。</p>
+              <div className="jv-grid">
+                {toggle('cloudAsr', '允许云端识别')}
+                {toggle('cloudTts', '允许云端播报', s.tts === 'bridge')}
+              </div>
+            </div>
+          </>
+        )}
+      </section>
+      <section>
+        <h3>快捷键</h3>
+        <p>点选后按组合键。只在当前窗口非编辑区生效。</p>
+        <div className="jv-grid">
+          {hotkey('hudKey', '切换背景')}
+          {hotkey('speakKey', '语音输入 / 停止')}
+        </div>
+        <p role="status">{hint}</p>
+        <button
+          onClick={() => {
+            r.reset()
+            setHint('已清除本地偏好并关闭语音。')
+          }}
+        >
+          清除偏好并恢复默认值
+        </button>
+      </section>
+    </section>
+  )
+}

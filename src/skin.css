@@ -1,0 +1,145 @@
+/* This sheet exists only during the enabled lifetime. No generated class names or DOM rewrites. */
+body {
+  isolation: isolate;
+  background: #030711 !important;
+  color-scheme: dark;
+  color: var(--dsw-alias-label-primary);
+}
+body ::selection {
+  background: #00758a;
+  color: white;
+}
+body :where(#root, [data-shell-overlay]) {
+  color: var(--dsw-alias-label-primary);
+}
+body :where(#root *, [role='dialog'] *) {
+  scrollbar-color: #29647b80 transparent;
+  scrollbar-width: thin;
+}
+body :where(#root *, [role='dialog'] *)::-webkit-scrollbar-thumb {
+  background: #257c94a3;
+  border-radius: 6px;
+}
+body :where(#root *, [role='dialog'] *)::-webkit-scrollbar-thumb:hover {
+  background: #4aeafa;
+}
+body
+  :is(
+    [data-composer-card],
+    [data-message-bubble],
+    [role='dialog'],
+    [role='menu'],
+    [data-rightbar-col]:not(:empty)
+  ) {
+  box-shadow:
+    inset 0 0 0 1px #4edbff22,
+    0 6px 24px rgba(0, 20, 39, 0.18);
+}
+body [data-composer-card] {
+  border-radius: var(--dsw-radius-panel, 22px);
+  background: rgba(5, 22, 40, var(--jv-opacity));
+  transition: box-shadow calc(0.3s / var(--jv-speed)) ease;
+}
+body [data-composer-card]:focus-within {
+  box-shadow:
+    inset 0 0 0 1px #00e8ff8c,
+    0 0 32px rgb(0 232 255 / calc(0.12 * var(--jv-glow)));
+}
+body :is([role='menu'], [role='dialog']) {
+  background-color: var(--dsw-alias-bg-overlay);
+}
+body :where([data-chat-flow], [data-streaming]) {
+  text-shadow: 0 1px 4px #030711;
+}
+body [data-phase]:has([data-chat-flow]) {
+  background: rgba(3, 7, 17, calc(0.44 + 0.32 * var(--jv-opacity)));
+}
+body :is([aria-selected='true'], [aria-current='page']) {
+  box-shadow: inset 2px 0 0 #00e8ff97;
+}
+body :where(button, [role='button'], input, textarea, [contenteditable='true']):focus-visible {
+  outline-color: #4deaff;
+}
+body :where(input, textarea) {
+  caret-color: #00e8ff;
+}
+body :is(input, textarea)::placeholder {
+  color: #89aabb;
+}
+body:has([data-jv-fx]) :is([data-composer-card], [data-message-bubble], [role='dialog'], [role='menu']) {
+  backdrop-filter: blur(14px) saturate(115%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:has([data-jv-hover]) :where(button, [role='button']):not(:disabled):hover {
+    box-shadow:
+      inset 0 -1px #69ebff8c,
+      0 0 16px rgb(0 232 255 / calc(0.15 * var(--jv-glow)));
+    background-image: linear-gradient(108deg, transparent 42%, #4fdcf82b 50%, transparent 58%);
+    background-size: 280% 100%;
+    animation: jvGlint calc(0.68s / var(--jv-speed)) ease-out 1 both;
+  }
+  body:has([data-jv-stream]) [data-chat-flow] [data-streaming='true'] {
+    animation: jvIn calc(0.52s / var(--jv-speed)) cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+}
+@keyframes jvGlint {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@keyframes jvIn {
+  from {
+    opacity: 0.3;
+    filter: blur(1.8px);
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+/* Keep the native composer in the layout flow. Reserve a separate visual centre on the blank home. */
+[data-jv-zone] {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+body [data-phase='hero'] [data-composer-seat] {
+  text-shadow:
+    0 1px 5px #020711,
+    0 0 14px #020711;
+}
+body:has([data-jv-core]) [data-phase='hero'] {
+  anchor-name: --jv-home;
+}
+@media (min-height: 580px) {
+  body:has([data-jv-core]) [data-phase='hero'] [data-conversation-scroll] {
+    justify-content: safe center !important;
+    box-sizing: border-box;
+    padding-top: clamp(0px, calc(100dvh - 355px), 53dvh);
+  }
+  body:has([data-jv-core]):has([data-phase='hero']) [data-jv-zone] {
+    bottom: auto;
+    height: clamp(220px, calc(100dvh - 300px), 61dvh);
+    position-anchor: --jv-home;
+    left: anchor(left, 0px);
+    right: anchor(right, 0px);
+  }
+}
+@media (max-height: 579px) {
+  body [data-phase='hero'] {
+    background-color: rgba(3, 7, 17, 0.55);
+  }
+}
+/* Other main panes must stay legible even in a light host palette. */
+body [data-global-panel='true'] {
+  background-color: rgba(3, 7, 17, 0.88);
+}
+body [data-chat-flow] {
+  isolation: isolate;
+}

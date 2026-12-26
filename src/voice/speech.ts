@@ -1,0 +1,129 @@
+import type { Settings } from '../settings'
+
+// The local-only members are experimental and absent from some lib.dom releases.
+export interface Recognition {
+  lang: string
+  continuous: boolean
+  interimResults: boolean
+  processLocally?: boolean
+  onresult: ((event: { resultIndex: number; results: SpeechRecognitionResultList }) => void) | null
+  onerror: ((event: { error: string }) => void) | null
+  onend: (() => void) | null
+  start(track?: MediaStreamTrack): void
+  abort(): void
+}
+
+interface RecognitionConstructor {
+  new (): Recognition
+  install?(options: { langs: string[]; processLocally: true }): Promise<boolean>
+  available?(options: { langs: string[]; processLocally: true }): Promise<string>
+}
+
+export interface SpeechWindow {
+  SpeechRecognition?: RecognitionConstructor
+  webkitSpeechRecognition?: RecognitionConstructor
+}
+
+/** Refuse local mode unless both the language pack and the enforcement flag are verifiable. */
+export async function prepareRecognition(
+  host: SpeechWindow,
+  language: string,
+  wake: boolean,
+  allowCloud: boolean,
+): Promise<{ recognizer: Recognition; local: boolean } | undefined> {
+  const Constructor = host.SpeechRecognition ?? host.webkitSpeechRecognition
+  if (!Constructor) return
+  const recognizer = new Constructor()
+  recognizer.lang = language
+  recognizer.continuous = wake
+  recognizer.interimResults = false
+
+  // Setting an unknown property on an older implementation creates a meaningless expando.
+  if (typeof recognizer.processLocally === 'boolean' && Constructor.available) {
+    const status = await Constructor.available({ langs: [language], processLocally: true })
+    if (status === 'available') {
+      recognizer.processLocally = true
+      if (recognizer.processLocally === true) return { recognizer, local: true }
+      return
+    }
+  }
+  if (wake || !allowCloud) return
+  return { recognizer, local: false }
+}
+
+/** A wake word must start the final utterance, not appear in an unrelated sentence. */
+export function afterWakeWord(text: string): string | undefined {
+  const match = /^(?:jarvis(?![a-z0-9_])|贾维斯|賈維斯)[，,：:。.!！?？\s-]*/i.exec(text.trim())
+  return match ? text.trim().slice(match[0].length).trim() : undefined
+}
+
+type Feature = 'hud' | 'reactor' | 'glow'
+const features: Record<string, Feature> = {
+  hud: 'hud',
+  界面: 'hud',
+  全息界面: 'hud',
+  平视显示器: 'hud',
+  reactor: 'reactor',
+  '3dreactor': 'reactor',
+  '3d': 'reactor',
+  反应堆: 'reactor',
+  '3d反应堆': 'reactor',
+  电弧反应堆: 'reactor',
+  glow: 'glow',
+  发光: 'glow',
+  光晕: 'glow',
+  发光效果: 'glow',
+}
+
+/** Only exact UI commands are handled here. Never parse model output as a command. */
+export function skinCommand(text: string): Partial<Settings> | undefined {
+  const normalized = text.toLowerCase().replace(/[\s，,。.!！?？-]/g, '')
+  const match =
+    /^(?:请)?(开启|打开|显示|关闭|隐藏|turnon|turnoff|enable|disable|show|hide)(?:the)?(.+)$/.exec(normalized)
+  if (!match) return
+  const [, verb, target] = match
+  if (!target || !verb || !Object.hasOwn(features, target)) return
+  const key = features[target]!
+  const on = /^(开启|打开|显示|turnon|enable|show)$/.test(verb)
+  return { [key]: on }
+}
+
+type VoiceInfo = Pick<SpeechSynthesisVoice, 'lang' | 'name' | 'localService'>
+
+/** No implicit default voice. Prefer a local voice, then locale, then common male names. */
+export function chooseVoice<T extends VoiceInfo>(
+  voices: readonly T[],
+  language: string,
+  allowCloud: boolean,
+): T | undefined {
+  const locale = language.toLowerCase()
+  let best: T | undefined
+  let top = -1
+  for (const voice of voices) {
+    const tag = voice.lang.replace(/_/g, '-').toLowerCase()
+    if (tag.split('-')[0] !== locale.split('-')[0]) continue
+    if (voice.localService !== true && !(allowCloud && voice.localService === false)) continue
+    const score =
+      (voice.localService ? 8 : 0) +
+      (tag === locale ? 4 : 0) +
+      (/\b(daniel|george|oliver|ryan|arthur|male|kangkang|yunxi)\b|康康|云希/i.test(voice.name) ? 1 : 0)
+    if (score > top) {
+      best = voice
+      top = score
+    }
+  }
+  return best
+}
+
+/** Short utterances avoid Chromium's long-utterance stalls. Never split a surrogate pair. */
+export function* phrases(text: string): Generator<string> {
+  let phrase = ''
+  for (const char of text) {
+    phrase += char
+    if (phrase.length >= 140 || (phrase.length >= 40 && /[.!?。！？；，,\n]/.test(char))) {
+      if (phrase.trim()) yield phrase.trim()
+      phrase = ''
+    }
+  }
+  if (phrase.trim()) yield phrase.trim()
+}

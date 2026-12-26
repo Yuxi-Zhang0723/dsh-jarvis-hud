@@ -1,0 +1,2 @@
+# Preserve literal whitespace in generated Three.js shader strings.
+lib/client.js -text whitespace=-blank-at-eol linguist-generated=true
