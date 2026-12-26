@@ -103,7 +103,9 @@ try {
   const page = await browser.newPage({ offline: true, viewport: { width: 960, height: 620 } })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
-  page.setDefaultTimeout(8000)
+  // Hosted macOS runners rasterize WebGL in software. An 8 s click timeout
+  // also charges the time spent waiting for a previous GL frame to finish.
+  page.setDefaultTimeout(process.env.CI ? 45000 : 12000)
   await page.setContent(
     '<button style="position:fixed;inset:0" onclick="window.hit=true">Test</button><main style="position:fixed;inset:0;pointer-events:none"></main>',
   )
@@ -136,9 +138,25 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await page.waitForFunction((count) => window.draws > count, count)
   // Live OS accessibility changes must stop work without losing preferences.
+  // Changing the media query invalidates the HUD once. Wait for that actual
+  // static frame, then require zero redraws across four frames and 250 ms.
+  // A wall clock sleep alone can end before the change event on a busy GPU.
+  await page.evaluate(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)')
+    media.addEventListener(
+      'change',
+      () => {
+        window.beforeStaticFrame = window.draws
+      },
+      { once: true },
+    )
+  })
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.waitForTimeout(180)
+  await page.waitForFunction(() => window.draws > window.beforeStaticFrame)
   const idle = await page.evaluate(() => window.draws)
+  await page.evaluate(async () => {
+    for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame)
+  })
   await page.waitForTimeout(250)
   assert.equal(await page.evaluate(() => window.draws), idle)
   await page.emulateMedia({ forcedColors: 'active' })

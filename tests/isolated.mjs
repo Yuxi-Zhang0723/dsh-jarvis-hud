@@ -161,7 +161,9 @@ try {
   })
   const page = await ctx.newPage()
   page.on('pageerror', (error) => unexpected.push(error.name))
-  page.setDefaultTimeout(8000)
+  // Hosted macOS runners rasterize WebGL in software. An 8 s click timeout
+  // also charges the time spent waiting for a previous GL frame to finish.
+  page.setDefaultTimeout(process.env.CI ? 45000 : 12000)
   await page.setContent('<main style="width:760px"></main>')
   await page.addScriptTag({ content: host.outputFiles[0].text })
   await page.addScriptTag({ content: client })
@@ -191,6 +193,8 @@ try {
   await button('折叠并停止语音').click()
   await button('展开全息面板').click()
   await flag('独立仪表面板').check()
+  // Wait for the new panel's first measurement after the settings change.
+  await page.locator('[data-jv-panel=instruments]:not([inert])').waitFor({ state: 'visible' })
   await button('扫描').click()
   await page.evaluate(() => window.stream())
   await page.getByText('正在回复', { exact: true }).waitFor()
