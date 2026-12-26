@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 import os
 import subprocess
+import shutil
+import tempfile
+import struct
 import unittest
 import wave
 from unittest.mock import patch
@@ -62,6 +65,40 @@ class LocalWindows(unittest.TestCase):
             print("PASS real Windows recognizer accepted synthesized WAV")
         else:
             print("No English dictation engine on runner")
+
+        # Exercise the same isolation, fixed template, path handling and WAV
+        # normalization used by start-windows.cmd. No microphone or saved WAV.
+        companion = importlib.util.spec_from_file_location("companion", source.with_name("local_voice.py"))
+        app = importlib.util.module_from_spec(companion)
+        companion.loader.exec_module(app)
+        with tempfile.TemporaryDirectory(prefix="HUD 测试 ") as folder:
+            app.ROOT = Path(folder).resolve()
+            templates = app.ROOT / "config"
+            templates.mkdir()
+            shutil.copyfile(source.parents[1] / "config/local-voice.windows.json",
+                            templates / "local-voice.windows.json")
+            settings = app.Settings(app.windows_config())
+            self.assertEqual(app.dispatch(settings, "/v1/status", {}),
+                             {"asr": "windows", "tts": "windows", "remoteTts": False, "remoteAsr": False})
+            data = app.dispatch(settings, "/v1/tts",
+                                {"text": "Hello, this is a test of local speech recognition.",
+                                 "rate": .95, "language": "en-GB"})
+            with wave.open(io.BytesIO(data)) as stream:
+                self.assertEqual((stream.getnchannels(), stream.getsampwidth()), (1, 2))
+                frames, rate = stream.getnframes(), stream.getframerate()
+                self.assertGreater(frames, rate)
+                pcm = stream.readframes(frames)
+            print("PASS Windows companion isolated synthesis")
+            if "en" in features["asr"]:
+                # Simple nearest-sample resampling suffices for this format test.
+                samples = struct.unpack("<%dh" % frames, pcm)
+                clip = b"".join(struct.pack("<h", samples[i * rate // 16000])
+                                for i in range(frames * 16000 // rate))
+                audio = base64.b64encode(app.canonical(clip, 16000)).decode("ascii")
+                answer = app.dispatch(settings, "/v1/asr", {"audio": audio, "language": "en-GB"})
+                self.assertIsInstance(answer["text"], str)
+                print("PASS Windows companion isolated recognition, nonempty:", bool(answer["text"]))
+            self.assertEqual([f.name for f in (app.ROOT / "private").iterdir()], ["local-voice.json"])
 
 
 if __name__ == "__main__":
