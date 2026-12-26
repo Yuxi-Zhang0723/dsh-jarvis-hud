@@ -1,4 +1,6 @@
-# 本机语音伴侣
+# 选配本机语音伴侣
+
+**Windows DSH Desktop 使用内置语音可跳过全文。** 只需勾选「本次启用」。详见[内置语音](../README.md#windows-桌面版语音)。如需自行管理模型、其他平台的本机服务或自配云 API，可另选 [jarvis-voice-1.5.1.zip](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/download/v1.5.1/jarvis-voice-1.5.1.zip)。桌面版配对入口在「高级 · 自选模型和云端 API」内。两条路径互斥，点「切回 Windows 语音」即可停用伴侣连接。
 
 适用于希望在 DSH 桌面端或浏览器中使用本机语音的用户。伴侣是一个手动启动的 Python 进程。关闭它仍可使用皮肤。它只接收已配对客户端交给它的短音频或待朗读文字，不自行开启麦克风、读取聊天记录、浏览文档目录或注册开机启动项。
 

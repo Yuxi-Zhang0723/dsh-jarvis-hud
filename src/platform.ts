@@ -7,6 +7,7 @@ import type { Settings } from './settings'
 export type Hooks = Parameters<typeof createSession>[1]
 export interface Platform {
   web: boolean
+  windowsDesktop?: () => boolean
   shortcuts?(): HostKeys | undefined
   scope: Document | ShadowRoot
   storage: Preferences

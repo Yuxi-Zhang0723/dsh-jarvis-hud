@@ -45,6 +45,7 @@ export function createRuntime(platform: Platform) {
   const device = detectDesktop(
     hostKeys()?.platform || (!web ? document.documentElement.dataset.platform : undefined),
   )
+  const windowsDesktop = () => !web && device === 'windows' && platform.windowsDesktop?.() === true
   const claimed = (key: string) => hostClaims(hostKeys(), key)
   let s: Settings
   try {
@@ -80,7 +81,7 @@ export function createRuntime(platform: Platform) {
       return false
     if (kind === 'tts') return s.tts === mode && !s.muted
     return mode === 'offline' ? s.offlineAsr || (s.remoteAsr && !!state.service?.asr) : s.remoteAsr
-  })
+  }, windowsDesktop)
   let pairId = 0
   function forgetService() {
     ++pairId
@@ -94,6 +95,64 @@ export function createRuntime(platform: Platform) {
       remoteAsr: false,
       ...(s.tts === 'offline' || s.tts === 'remote' ? { tts: 'system' as const } : {}),
     })
+  }
+  function nativeDefaults(features: NonNullable<PairStatus['native']>, language: Settings['language']) {
+    return {
+      offlineAsr: features.asr.includes(language),
+      remoteAsr: false,
+      cloudAsr: false,
+      cloudTts: false,
+      tts: features.tts.includes(language) ? ('offline' as const) : ('system' as const),
+    }
+  }
+  function windowsHint(features: NonNullable<PairStatus['native']>, language: Settings['language']) {
+    const { offlineAsr, tts } = nativeDefaults(features, language)
+    if (offlineAsr && tts === 'offline') return 'Windows 本机语音已就绪'
+    const missing = !offlineAsr && tts === 'system' ? '识别和朗读' : offlineAsr ? '朗读' : '识别'
+    return (
+      'Windows 缺少' +
+      (language === 'zh-CN' ? '中文' : '英文') +
+      missing +
+      '组件。请切换语言，或在 Windows 语言选项中添加语音组件后重新检测。'
+    )
+  }
+  // Explicit foreground opt-in. Never probe the microphone, discover ports,
+  // request downloads or silently fall back to a remote provider.
+  async function checkWindows() {
+    if (
+      !windowsDesktop() ||
+      !s.enabled ||
+      !s.voice ||
+      disposed ||
+      !document.hasFocus() ||
+      document.hidden ||
+      state.pairing
+    )
+      return
+    stop()
+    disconnect()
+    const id = pairId
+    publish({ pairing: true, pairMessage: '正在检测 Windows 离线语音…' })
+    try {
+      const service = await local.windows()
+      if (id !== pairId || disposed || !s.voice) return
+      if (!service.native) throw new Error('Unsupported voice provider')
+      if (document.hidden || !document.hasFocus()) {
+        forgetService()
+        return
+      }
+      publish({ service, pairing: false })
+      patch(nativeDefaults(service.native, s.language))
+      event('native')
+    } catch {
+      if (id !== pairId || disposed) return
+      publish({
+        pairing: false,
+        pairMessage:
+          'Windows 语音检测失败。请从托盘完全退出并重启 DSH，再检查系统语音组件和 PowerShell 权限。',
+      })
+      event('fault')
+    }
   }
   async function pair(token: string) {
     if (!s.enabled || !s.voice || disposed || !document.hasFocus() || document.hidden) return
@@ -335,6 +394,7 @@ export function createRuntime(platform: Platform) {
     if (e.code === 'AltRight') altRight = false
   }
   function lostFocus() {
+    if (state.pairing) forgetService()
     clearTimeout(lockTimer)
     ime = deadKey = altRight = false
     clearPulses()
@@ -376,6 +436,8 @@ export function createRuntime(platform: Platform) {
     if (disposed) return
     const before = s
     s = { ...s, ...delta }
+    const native = state.service?.native
+    if (native && s.language !== before.language) Object.assign(s, nativeDefaults(native, s.language))
     if (delta.cloudAsr) {
       s.offlineAsr = false
       s.remoteAsr = false
@@ -389,9 +451,12 @@ export function createRuntime(platform: Platform) {
       s.offlineAsr = false
     }
     // Neither imported preferences nor a lost pairing can enable a service.
-    if (!state.service?.asr) s.offlineAsr = false
+    if (!state.service?.asr || (native && !native.asr.includes(s.language))) s.offlineAsr = false
     if (!state.service?.remoteAsr) s.remoteAsr = false
-    if ((s.tts === 'remote' && !state.service?.remoteTts) || (s.tts === 'offline' && !state.service?.tts))
+    if (
+      (s.tts === 'remote' && !state.service?.remoteTts) ||
+      (s.tts === 'offline' && (!state.service?.tts || (native && !native.tts.includes(s.language))))
+    )
       s.tts = 'system'
     if (s.tts !== 'system') s.cloudTts = false
     if (delta.cloudTts !== undefined || delta.tts !== undefined) {
@@ -447,6 +512,7 @@ export function createRuntime(platform: Platform) {
     }
     publish({
       settings: s,
+      pairMessage: s.voice && native ? windowsHint(native, s.language) : state.pairMessage,
       audioLog: s.voice ? state.audioLog : undefined,
       clipCount: clips.size,
       failure: s.enabled ? '' : state.failure,
@@ -461,10 +527,12 @@ export function createRuntime(platform: Platform) {
       notice: s.voice ? state.notice : '',
       quick: state.quick && (web || (s.enabled && s.panel && !s.collapsed)),
     })
+    if (!before.voice && s.voice && windowsDesktop()) void checkWindows()
     if (before.muted !== s.muted) event(s.muted ? 'mute' : 'unmute')
   }
   function start(wake = false) {
     if (
+      state.pairing ||
       !s.enabled ||
       !s.voice ||
       modalVisible() ||
@@ -635,6 +703,8 @@ export function createRuntime(platform: Platform) {
   }
   return {
     device,
+    windowsDesktop,
+    checkWindows,
     claimed,
     snapshot: () => state,
     subscribe(f: () => void) {

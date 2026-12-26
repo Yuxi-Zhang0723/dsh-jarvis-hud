@@ -317,8 +317,9 @@ export function SettingsPage({ runtime: r, state }: Props) {
         ) : (
           <>
             <p>
-              DSH 原生输入由宿主管理。请先指定 SenseVoice
-              本地模型，自动模式可能使用云端。皮肤不会替你开始录音。
+              {r.windowsDesktop()
+                ? '勾选「本次启用」即可检测 Windows 语音，无需下载附加包。下方 DSH 原生语音为另一项可选功能，自动模式可能使用云端。'
+                : 'DSH 原生输入由宿主管理。请先指定 SenseVoice 本地模型，自动模式可能使用云端。皮肤不会替你开始录音。'}
             </p>
             <button
               onClick={() => {
@@ -361,7 +362,12 @@ export function SettingsPage({ runtime: r, state }: Props) {
                   }}
                 >
                   <option value="system">系统优选</option>
-                  {state.service?.tts && <option value="offline">本机 · {state.service.tts}</option>}
+                  {state.service?.tts &&
+                    (!state.service.native || state.service.native.tts.includes(s.language)) && (
+                      <option value="offline">
+                        {state.service.native ? 'Windows 离线' : '本机 · ' + state.service.tts}
+                      </option>
+                    )}
                   {state.service?.remoteTts && <option value="remote">API 云端合成</option>}
                   {!r.web && (
                     <option value="bridge" disabled={!r.hasBridge()}>
@@ -438,16 +444,20 @@ export function SettingsPage({ runtime: r, state }: Props) {
               </div>
             )}
             <button type="button" onClick={() => void r.voice.checkLocal()}>
-              检查本地识别
+              {r.windowsDesktop() ? '检测 Web Speech' : '检查本地识别'}
             </button>
-            <button disabled={s.muted} onClick={() => r.voice.preview()}>
+            <button disabled={s.muted || state.pairing} onClick={() => r.voice.preview()}>
               试听
             </button>
-            <button onClick={() => r.voice.report()}>模拟状态汇报</button>
-            <button onClick={r.stop}>停止</button>
-            <button onClick={() => consent.ask('install', () => void r.voice.installLanguage())}>
-              准备本地语言包（可能联网）
+            <button disabled={state.pairing} onClick={() => r.voice.report()}>
+              模拟状态汇报
             </button>
+            <button onClick={r.stop}>停止</button>
+            {!s.offlineAsr && (
+              <button onClick={() => consent.ask('install', () => void r.voice.installLanguage())}>
+                准备本地语言包（可能联网）
+              </button>
+            )}
             <p role="status">{v.message}</p>
             <div className="jv-risk">
               <b>浏览器云端权限 · 仅本次</b>

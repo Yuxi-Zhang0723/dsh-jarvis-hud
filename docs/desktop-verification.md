@@ -18,6 +18,8 @@
 
 **结果以对应提交的 Actions 记录为准。** 无头 Chromium 可以验证构建、交互、绘制、降级和停用清理。Windows Server 无法覆盖所有 Windows 10/11 桌面设置。真实 Electron 窗口、物理键盘、显卡驱动、外接屏和系统语音权限还需单独验证。
 
+`tests/nativeDesktop.mjs` 以内存中的模拟桌面来源、合成麦克风和模拟服务检查启用、撤销、识别、试听以及网页与 macOS 零探测。`tests/desktopVoiceRoutes.test.ts` 检查路由和取消。`tests/nativeWindows.test.ts` 在 Windows 运行器上实际检测 System.Speech，当有匹配的语言时合成 WAV 并测试回读。请查看是否跳过及是否返回非空文本，不能据此推断中文准确率。
+
 Windows 运行器有英文离线语音时，额外在包含中文及空格的临时目录中读取正式模板，实测伴侣的系统语音、子进程隔离和 WAV 格式。仅使用合成句。识别返回非空文本与逐字正确需要分别核对。缺少相关语言组件时，查看步骤中的跳过说明。
 
 ## 在本机复现
@@ -39,6 +41,7 @@ npm run test:visual
 node tests/extension.mjs
 node tests/userscript.mjs
 node tests/speech.mjs
+node tests/nativeDesktop.mjs
 ```
 
 已装兼容 Chromium 时，可设置 `CHROMIUM_PATH` 为可执行文件的完整路径并跳过浏览器下载。macOS 需要指向 `.app/Contents/MacOS/` 里的程序。默认使用 [Playwright 对应版本的无头浏览器](https://playwright.dev/docs/browsers)。

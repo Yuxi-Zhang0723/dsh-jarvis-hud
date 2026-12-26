@@ -8,7 +8,8 @@
 | src/hud/calibration.ts、sequence.ts、signals.ts、surfaces.ts | 开机、模拟准星与线框着色 |
 | web、src/web | B 扩展和用户脚本入口、网页选择器、受控适配与透明叠加层 |
 | src/platform.ts、src/dsh.ts、src/hostActions.ts | 共用接口与 A 版宿主绑定、语音页面操作 |
-| src/index.ts、src/client.tsx | Host 发现、Client 插槽注册、主题和会话生命周期 |
+| src/desktopVoiceRoutes.ts、src/nativeWindows.ts | Windows Desktop 专属路由，离线识别与合成，取消和资源回收 |
+| src/index.ts、src/client.tsx | Host 注册、Client 插槽注册、主题和会话生命周期 |
 | src/keyboard.ts、src/ShortcutEditor.tsx | 客户端按键方案、快捷键录制与冲突检查 |
 | src/voice/voices.ts | 本机音色过滤、地区匹配和去重 |
 | src/runtime.ts、src/settings.ts、src/session.ts | 状态、快捷键、偏好白名单、主会话订阅与文本队列 |

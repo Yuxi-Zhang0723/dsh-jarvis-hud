@@ -59,3 +59,5 @@ jobs:
         run: node tests/userscript.mjs
       - name: Verify no-Web-Speech recording and playback in the DSH fixture
         run: node tests/speech.mjs
+      - name: Check opt-in Windows speech in the desktop renderer fixture
+        run: node tests/nativeDesktop.mjs

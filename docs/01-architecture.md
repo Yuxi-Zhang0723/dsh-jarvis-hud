@@ -4,7 +4,7 @@
 
 ### 双入口 Cordis 包
 
-`package.json` 的 `dsh.bundle.patch` 指向只插入插件自身的 Cordis 补丁。Host 只导出空的 apply 供发现，不注入 Agent、工具或文件服务。浏览器端经 `./client` 导出，由官方模块加载器调用工厂，并从宿主取得同一份 React 和 React DOM。没有 HTML 入口或独立服务进程。
+`package.json` 的 `dsh.bundle.patch` 指向只插入插件自身的 Cordis 补丁。Host 在 Windows Desktop 的本机配置注册离线语音路由，不注入 Agent、工具或文件服务。浏览器端经 `./client` 导出，由官方模块加载器调用工厂，并从宿主取得同一份 React 和 React DOM。没有 HTML 入口或独立服务进程。
 
 | 包或组件 | 版本与用途 |
 | --- | --- |
@@ -69,7 +69,9 @@
 ## 1.5 语音和网页入口
 
 - A 的 Cordis 入口和 B 的扩展、Tampermonkey 入口共用同一个运行时。脚本默认只注册菜单，扩展通过工具栏按页挂载。两者都不依赖 DSH。
-- 配对、识别和合成的唯一直接 HTTP 入口在 `src/localVoice.ts`。它固定回环端口，禁止重定向、缓存和 Cookie，取消任务后忽略迟到响应。配对状态只包含引擎种类和可用的云端选项。授权信息不进入偏好。
+- `src/localVoice.ts` 集中处理两条互斥路径。Windows Desktop 主窗口仅在手动启用时检测内置语音，目标是 DSH 同源路径。高级配对固定回环端口并省略 Cookie。两者均禁用重定向和缓存，取消会忽略迟到响应。授权信息不进入偏好。
+- `src/index.ts` 检查 Windows 和 Desktop 子进程，`src/desktopVoiceRoutes.ts` 检查 desktop 配置、远程信任与请求头。通过 `connection.fetch.register` 注册 3 条仅限宿主已认证所有者的精确 POST 路由，停用时撤销。主框架判断在前端执行，宿主依赖 DSH 认证，不能隔离同一受信环境内的其他恶意插件。
+- `src/nativeWindows.ts` 在 DSH 缓冲请求后限制输入、音频格式和时长。每次仅运行内置的固定 Windows PowerShell 程序，用户文字不拼入命令。标准输入输出传输单句或单段音频，超时或取消时终止进程。不在后台启动模型、监听端口或访问个人文件。
 - 本机服务识别使用独占的 MediaRecorder 输入，在内存中解码成 16 kHz 单声道 PCM。取消时丢弃，正常结束后才交付。电平测试只运行音频分析器。
 - 启动本机伴侣由用户决定。Windows 可调用 System.Speech，其他系统可以使用自备的本地模型。CLI 安装皮肤不会启动此进程。云端 API 还需服务进程参数和界面分别授权。
 - 模型切换请求只打开宿主的选择器。截图需再次确认，使用系统选择器，仅保存一帧，关闭所有视频轨道。两者不通过 Agent 执行。

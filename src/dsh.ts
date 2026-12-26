@@ -17,6 +17,8 @@ export interface Services extends SessionContext {
 export function dshRuntime(ctx: Services) {
   const runtime = createRuntime({
     web: false,
+    // Never send desktop speech to a remote WebUI, an iframe, or a website.
+    windowsDesktop: () => window.top === window.self && location.origin === 'dsh-app://app',
     shortcuts: () => ctx.get('shortcuts'),
     scope: document,
     layer: themeLayer(ctx.theme),

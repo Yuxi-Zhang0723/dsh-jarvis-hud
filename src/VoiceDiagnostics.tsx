@@ -11,6 +11,8 @@ export function VoiceDiagnostics({ runtime: r, state }: Props) {
   const consent = useConsent(s.voice)
   const idle = ['idle', 'error'].includes(v.phase)
   const paired = !!service
+  const windows = r.windowsDesktop()
+  const companion = paired && !service.native
   const asr = s.offlineAsr ? 'offline' : s.remoteAsr ? 'remote' : 'system'
   const level = Math.max(0, Math.min(v.micLevel ?? 0, 1))
   function connect() {
@@ -32,16 +34,48 @@ export function VoiceDiagnostics({ runtime: r, state }: Props) {
       void r.pair(token)
     })
   }
+  const pairControls = (
+    <>
+      <div className="jv-line">
+        {!(companion || state.pairing) && !r.web && (
+          <input
+            type="password"
+            aria-label="本机配对码"
+            ref={code}
+            placeholder="本机配对码（仅本次）"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={48}
+            onKeyDown={(e) => e.stopPropagation()}
+          />
+        )}
+        {companion || state.pairing ? (
+          <button type="button" onClick={r.disconnect}>
+            {companion ? '断开本机服务' : '取消连接'}
+          </button>
+        ) : (
+          <button type="button" onClick={connect}>
+            连接本机服务
+          </button>
+        )}
+      </div>
+      <p role="status">
+        {(!windows && state.pairMessage) || '可选。服务仅在手动配对后接收请求。请勿输入 API 密钥。'}
+        <br />
+        当前来源　{location.origin}
+      </p>
+    </>
+  )
   return (
     <div className="jv-lab">
       {consent.dialog}
       <div className="jv-line">
         <h3>语音调试</h3>
-        <small>VOICE &nbsp; / &nbsp; {paired ? 'PAIRED' : 'STANDBY'}</small>
+        <small>VOICE &nbsp; / &nbsp; {service?.native ? 'WINDOWS' : paired ? 'PAIRED' : 'STANDBY'}</small>
       </div>
       <p>
-        先测试电平，再试听。仅测试电平时不会录制或转写。
-        {r.device === 'windows' ? ' 若桌面端缺少系统语音，请先双击语音包中的 start-windows.cmd。' : ''}
+        {windows ? '启用时仅检测本机语音组件，无需配对，不会打开麦克风。' : '先测试电平，再试听。'}{' '}
+        仅测试电平时不会录制或转写。
       </p>
       <div className="jv-line">
         <button type="button" disabled={!idle} onClick={r.testMic}>
@@ -63,34 +97,23 @@ export function VoiceDiagnostics({ runtime: r, state }: Props) {
           停止测试
         </button>
       </div>
-      <div className="jv-line">
-        {!(paired || state.pairing) && !r.web && (
-          <input
-            type="password"
-            aria-label="本机配对码"
-            ref={code}
-            placeholder="本机配对码（仅本次）"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={48}
-            onKeyDown={(e) => e.stopPropagation()}
-          />
-        )}
-        {paired || state.pairing ? (
-          <button type="button" onClick={r.disconnect}>
-            {paired ? '断开本机服务' : '取消连接'}
-          </button>
-        ) : (
-          <button type="button" onClick={connect}>
-            连接本机服务
-          </button>
-        )}
-      </div>
-      <p role="status">
-        {state.pairMessage || '可选。服务仅在手动配对后接收请求。请勿输入 API 密钥。'}
-        <br />
-        当前来源　{location.origin}
-      </p>
+      {windows ? (
+        <>
+          <div className="jv-line">
+            <strong>Windows 离线语音</strong>
+            <button type="button" disabled={!idle || state.pairing} onClick={() => void r.checkWindows()}>
+              {companion ? '切回 Windows 语音' : '重新检测'}
+            </button>
+          </div>
+          <p role="status">{state.pairMessage || '点击重新检测，使用内置语音通道。'}</p>
+          <details>
+            <summary>高级 · 自选模型和云端 API</summary>
+            {pairControls}
+          </details>
+        </>
+      ) : (
+        pairControls
+      )}
       {paired && (
         <div className="jv-line">
           <label>
@@ -106,16 +129,25 @@ export function VoiceDiagnostics({ runtime: r, state }: Props) {
               }}
             >
               <option value="system">浏览器 Web Speech</option>
-              {service.asr && <option value="offline">本机 · {service.asr}</option>}
+              {service.asr && (!service.native || service.native.asr.includes(s.language)) && (
+                <option value="offline">{service.native ? 'Windows 离线' : '本机 · ' + service.asr}</option>
+              )}
               {service.remoteAsr && <option value="remote">API 云端识别</option>}
             </select>
           </label>
-          <small>本机合成　{service.tts ?? '未配置'}</small>
+          <small>
+            本机合成　
+            {service.native
+              ? service.native.tts.includes(s.language)
+                ? 'Windows 离线'
+                : '缺少音色'
+              : (service.tts ?? '未配置')}
+          </small>
         </div>
       )}
       <p>
-        系统识别检查只检测 Web
-        Speech。使用服务听写时，在主面板点麦克风，讲话后等待静音或点勾结束转写。方块键取消。
+        {!windows && '系统识别检查只检测 Web Speech。'}
+        在主面板点麦克风，讲话后等待静音或点勾结束转写。方块键取消。
       </p>
       <div aria-live="polite">{v.message}</div>
       <details>

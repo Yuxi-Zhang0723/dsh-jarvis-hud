@@ -11,7 +11,7 @@
 
 ## 安装 Chromium 扩展
 
-1. 从[正式发行页](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest)下载对应版本的 `jarvis-hud-browser-1.5.0.zip` 并解压。
+1. 从[正式发行页](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest)下载对应版本的 `jarvis-hud-browser-1.5.1.zip` 并解压。
 2. 打开 `chrome://extensions` 或 `edge://extensions`，开启开发者模式，选择“加载已解压的扩展程序”，选中直接包含 `manifest.json` 的目录。
 3. 在可信网页点击扩展图标。窄窗中先点击圆形按钮展开面板。双击面板标题可复位。一般情况下再次点击扩展图标即移除。面板隐藏或被控件挤出时，再次点击图标可进入设置，选择“移除本页叠加”。
 4. 刷新网页后需重新点击图标。卸载时先移除已打开网页上的叠加或刷新页面，再在扩展管理页删除扩展。
@@ -20,7 +20,7 @@ Manifest V3 的 worker 使用 `activeTab`、`scripting` 和 `storage`。它只�
 
 ## 安装 Tampermonkey 用户脚本
 
-1. 确认浏览器已安装并允许使用 Tampermonkey。在[正式发行页](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest)找到 `jarvis-hud-1.5.0.user.js`。若浏览器直接下载，可在 Tampermonkey 管理面板新建脚本，将文件全文覆盖到编辑器并保存。保留开头的元数据区。
+1. 确认浏览器已安装并允许使用 Tampermonkey。在[正式发行页](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest)找到 `jarvis-hud-1.5.1.user.js`。若浏览器直接下载，可在 Tampermonkey 管理面板新建脚本，将文件全文覆盖到编辑器并保存。保留开头的元数据区。
 2. 核对匹配的两个 HTTPS 域名和四项权限。脚本只申请 `GM_registerMenuCommand`、`GM_getValue`、`GM_setValue`、`GM_deleteValue`。没有 `@require`、`@connect` 或 GM 跨域请求权限。元数据指定 `@sandbox DOM` 和 `@noframes`。
 3. 刷新匹配的页面。文档空闲时脚本只注册菜单。打开 Tampermonkey 菜单，点击 **J.A.R.V.I.S. · 开启或移除本页 HUD**，这时才初始化界面、读取偏好和挂载浮窗。再次点击同一命令即可移除。页面设置中也可选择“移除本页叠加”。
 4. 在脚本管理器中禁用或删除后刷新页面。脚本将 `@updateURL` 与 `@downloadURL` 设为 `none`，升级时请从正式发行页重新安装并核对版本。脚本管理器自身的更新与同步由其设置控制。

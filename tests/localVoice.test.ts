@@ -60,3 +60,63 @@ test('disconnect cancels a late pairing and provider failure never echoes privat
   unauthorized = true
   await assert.rejects(local.pair(token), { name: 'PairingError', message: 'PairingError' })
 })
+test('desktop speech never pairs, sends a key, or acquires remote grants', async (t) => {
+  let desktop = false
+  const seen: string[] = []
+  t.mock.method(globalThis, 'fetch', async (path: string, options: RequestInit) => {
+    seen.push(path)
+    assert.equal(options.credentials, 'same-origin')
+    assert.equal(options.mode, 'same-origin')
+    assert.equal(options.cache, 'no-store')
+    assert.equal(options.redirect, 'error')
+    const h = new Headers(options.headers)
+    assert.equal(h.has('authorization'), false)
+    assert.equal(h.get('x-jarvis-voice'), '1')
+    return Response.json({ asr: ['zh-CN', 'unrelated'], tts: ['en-GB'], remoteAsr: true, remoteTts: true })
+  })
+  const provider = localVoice(
+    () => true,
+    () => desktop,
+  )
+  await assert.rejects(provider.windows())
+  assert.deepEqual(seen, [])
+  desktop = true
+  const state = await provider.windows()
+  assert.deepEqual(state, {
+    asr: 'windows',
+    tts: 'windows',
+    native: { asr: ['zh-CN'], tts: ['en-GB'] },
+    remoteAsr: false,
+    remoteTts: false,
+  })
+  const signal = new AbortController().signal
+  const options = { language: 'zh-CN' as const, rate: 1, volume: 1, signal }
+  await assert.rejects(provider.speak('remote')('hello', options))
+  await assert.rejects(provider.recognize('remote')(wav, 'zh-CN', signal))
+  await assert.rejects(provider.recognize('offline')(wav, 'en-GB', signal))
+  await assert.rejects(provider.speak('offline')('hello', options))
+  desktop = false
+  await assert.rejects(provider.recognize('offline')(wav, 'zh-CN', signal))
+  assert.deepEqual(seen, ['/api/jarvis-hud/windows/status'])
+})
+test('an old desktop check cannot replace a later explicit companion grant', async (t) => {
+  let complete!: (result: Response) => void
+  t.mock.method(globalThis, 'fetch', async (path: string) =>
+    path.startsWith('/')
+      ? new Promise<Response>((resolve) => {
+          complete = resolve
+        })
+      : status(),
+  )
+  const provider = localVoice(
+    () => true,
+    () => true,
+  )
+  const stale = provider.windows()
+  const next = await provider.pair(token)
+  complete(Response.json({ asr: ['en-GB'], tts: ['en-GB'] }))
+  await assert.rejects(stale, { name: 'AbortError' })
+  assert.equal(next.native, undefined)
+  assert.equal(next.tts, 'piper')
+  assert.equal(next.remoteTts, true)
+})

@@ -20,6 +20,8 @@ deepStrictEqual(
 )
 ok(!manifest.dependencies && !manifest.optionalDependencies)
 ok(!manifest.scripts.prepare && !manifest.scripts.preinstall && !manifest.scripts.postinstall)
+const desktop = readFileSync(join(cwd, 'lib/index.js'), 'utf8')
+ok(desktop.includes('System.Speech') && desktop.includes('/api/jarvis-hud/windows/'))
 const code = readFileSync(join(cwd, 'lib/client.js'), 'utf8')
 ok(!code.includes('window.__THREE__'))
 ok(code.includes('window.__ModuleLoader__.load('))

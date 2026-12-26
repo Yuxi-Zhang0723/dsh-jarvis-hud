@@ -1,5 +1,6 @@
 /** Memory only. This is the complete event vocabulary. Even errors carry no payload. */
 export const events = {
+  native: ['P02', 'Windows 语音检测完成'],
   paired: ['P01', '本机服务已配对'],
   mic: ['A02', '听写通道已开启'],
   meter: ['A03', '电平检查已开始'],

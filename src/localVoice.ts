@@ -4,6 +4,7 @@ import type { VoiceOptions } from './voice'
 export type PairStatus = {
   asr: 'whisper.cpp' | 'faster-whisper' | 'sensevoice' | 'windows' | null
   tts: 'piper' | 'windows' | null
+  native?: { asr: Settings['language'][]; tts: Settings['language'][] }
   remoteAsr: boolean
   remoteTts: boolean
 }
@@ -32,13 +33,18 @@ const abort = () => new DOMException('Cancelled', 'AbortError')
 
 /** A single foreground grant owns all pending calls. No credentials in React,
  * preferences, URLs, error output or logs. No auto-discovery, retries or redirects. */
-export function localVoice(permitted: (kind: 'asr' | 'tts', mode: SpeechRoute) => boolean) {
+export function localVoice(
+  permitted: (kind: 'asr' | 'tts', mode: SpeechRoute) => boolean,
+  desktop?: () => boolean,
+) {
+  let native = false
   let secret = ''
   let status: PairStatus | undefined
   let lifetime = new AbortController()
   function disconnect() {
     lifetime.abort()
     lifetime = new AbortController()
+    native = false
     secret = ''
     status = undefined
   }
@@ -47,24 +53,29 @@ export function localVoice(permitted: (kind: 'asr' | 'tts', mode: SpeechRoute) =
     payload: object,
     signal: AbortSignal,
   ) {
-    if (!secret || signal.aborted) throw abort()
+    const internal = native
+    if (signal.aborted || (internal ? !desktop?.() || path.startsWith('remote/') : !secret)) throw abort()
     const grant = lifetime.signal
     const ctrl = new AbortController()
     const cancel = () => ctrl.abort()
     grant.addEventListener('abort', cancel)
     signal.addEventListener('abort', cancel)
-    const timeout = setTimeout(cancel, path === 'status' ? 4500 : 90000)
+    const timeout = setTimeout(cancel, path === 'status' ? (internal ? 15000 : 4500) : 90000)
     try {
-      // Network boundary. Only an explicit pairing or approved speech task may
-      // reach loopback. /remote/ also needs the service owner's separate flag.
-      const res = await fetch(loopback + '/v1/' + path, {
+      // Two mutually exclusive transports. The Windows package only uses
+      // the authenticated, same-origin DSH Desktop carrier. The optional
+      // external companion requires its own explicit pairing and consent.
+      const endpoint = internal ? '/api/jarvis-hud/windows/' + path : loopback + '/v1/' + path
+      const res = await fetch(endpoint, {
         method: 'POST',
-        mode: 'cors',
+        mode: internal ? 'same-origin' : 'cors',
         redirect: 'error',
         cache: 'no-store',
-        credentials: 'omit',
+        credentials: internal ? 'same-origin' : 'omit',
         referrerPolicy: 'no-referrer',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + secret },
+        headers: internal
+          ? { 'Content-Type': 'application/json', 'X-Jarvis-Voice': '1' }
+          : { 'Content-Type': 'application/json', Authorization: 'Bearer ' + secret },
         body: JSON.stringify(payload),
         signal: ctrl.signal,
       })
@@ -107,6 +118,34 @@ export function localVoice(permitted: (kind: 'asr' | 'tts', mode: SpeechRoute) =
       grant.removeEventListener('abort', cancel)
     }
   }
+  // A status check is triggered only by explicitly enabling voice in the
+  // Windows desktop app or by the Retry button. It contains no user data.
+  async function windows() {
+    disconnect()
+    if (!desktop?.()) throw failure('ServiceUnavailableError')
+    native = true
+    const grant = lifetime.signal
+    try {
+      const info = JSON.parse(await (await request('status', {}, grant)).text())
+      if (grant.aborted || !desktop()) throw abort()
+      const supported = (list: unknown) => {
+        if (!Array.isArray(list)) throw failure('EngineError')
+        return (['zh-CN', 'en-GB'] as const).filter((x) => list.includes(x))
+      }
+      const features = { asr: supported(info.asr), tts: supported(info.tts) }
+      status = {
+        asr: features.asr.length ? 'windows' : null,
+        tts: features.tts.length ? 'windows' : null,
+        native: features,
+        remoteAsr: false,
+        remoteTts: false,
+      }
+      return status
+    } catch (e) {
+      if (!grant.aborted) disconnect()
+      throw e
+    }
+  }
   async function pair(token: string) {
     disconnect()
     const grant = lifetime.signal
@@ -136,6 +175,7 @@ export function localVoice(permitted: (kind: 'asr' | 'tts', mode: SpeechRoute) =
     (mode: SpeechRoute) => async (wav: Blob, language: Settings['language'], signal: AbortSignal) => {
       const grant = lifetime.signal
       if (!(mode === 'remote' ? status?.remoteAsr : status?.asr)) throw failure('MissingModelError')
+      if (status?.native && !status.native.asr.includes(language)) throw failure('MissingModelError')
       if (wav.size > 1000000) throw failure('EngineError')
       const data = new Uint8Array(await wav.arrayBuffer())
       let raw = ''
@@ -154,10 +194,12 @@ export function localVoice(permitted: (kind: 'asr' | 'tts', mode: SpeechRoute) =
     (mode: SpeechRoute): NonNullable<VoiceOptions['bridge']> =>
     async (text, { language, rate, signal }) => {
       if (!(mode === 'remote' ? status?.remoteTts : status?.tts)) throw failure('MissingModelError')
+      if (status?.native && !status.native.tts.some((lang) => lang === language))
+        throw failure('MissingModelError')
       if (!permitted('tts', mode) || signal.aborted) throw abort()
       const result = await request(mode === 'remote' ? 'remote/tts' : 'tts', { text, language, rate }, signal)
       if (signal.aborted || !permitted('tts', mode)) throw abort()
       return result
     }
-  return { pair, disconnect, recognize, speak }
+  return { windows, pair, disconnect, recognize, speak }
 }

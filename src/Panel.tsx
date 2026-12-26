@@ -1,3 +1,4 @@
+import { idleVoice } from './voice'
 import { OrbitMenu } from './OrbitMenu'
 import { activeProfile, formatKey, problem, type KeyName } from './keyboard'
 import React, { useEffect, useRef, useState } from 'react'
@@ -132,7 +133,11 @@ export function Panel(props: Props) {
           ? '核对后填入网页'
           : '核对后发送到当前会话'
       : s.voice
-        ? (!active && props.state.notice) || v.message
+        ? (!active && props.state.notice) ||
+          (r.windowsDesktop() &&
+            (props.state.pairing || (v.phase === 'idle' && v.message === idleVoice.message)) &&
+            props.state.pairMessage) ||
+          v.message
         : '语音未启用'
   const pending = props.state.pending
   return (
@@ -287,8 +292,8 @@ export function Panel(props: Props) {
                   </>
                 ) : s.voice ? (
                   <>
-                    {action('listen', '监听唤醒词 Jarvis', () => r.start(true))}
-                    {action('mic', '单次语音输入', () => r.start())}
+                    {action('listen', '监听唤醒词 Jarvis', () => r.start(true), props.state.pairing)}
+                    {action('mic', '单次语音输入', () => r.start(), props.state.pairing)}
                   </>
                 ) : (
                   <button type="button" onClick={() => r.patch({ voice: true })}>
