@@ -24,7 +24,7 @@ const app = await build({
       const r={device:window.profile, scope:document, storage:{
         getItem:()=>window.saved ?? null, setItem:(key,value)=>window.saved=value, removeItem:()=>window.saved=null
       }, snapshot:()=>state,subscribe:()=>()=>{},fallback:m=>{throw Error(m)},
-        voice:{samples:a=>a.fill(128)},stop:()=>window.stopped=true,hasBridge:()=>false,
+        voice:{samples:a=>a.fill(128)},stop:()=>window.stopped=true,hasBridge:()=>false,windowsDesktop:()=>window.profile==='windows',
         patch:changes=>{Object.assign(state.settings,changes);window.paint()},
       }
       window.changePhase=phase=>{state.voice.phase=phase;window.paint()}
