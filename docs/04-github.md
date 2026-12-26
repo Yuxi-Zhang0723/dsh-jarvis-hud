@@ -43,21 +43,28 @@ gh repo create my-dsh-hud --public --source=. --remote=origin --push
 
 ## 版本发布
 
+固定链接为 [dsh-jarvis-hud.tgz](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest/download/dsh-jarvis-hud.tgz)。每次发布正式版时同时上传两个文件名对应的相同字节，避免切换 Latest 时出现空档。保留带版本号的地址供锁定版本和处理升级缓存使用。
+
+[发布检查](../.github/workflows/dsh-download.yml) 在 GitHub 发布正式版时比较两个附件。手动发布若只上传了带版本号的安装包，由工作流补齐固定文件名，不覆盖已有附件。工作流只在 GitHub 侧处理公开发行附件，不在插件中运行。若 Actions 未启用、由其他工作流的默认令牌发布或发行版不可变，须在正式发布前把两个文件都附到草稿中。
+
 锁定版本号并同步 web/manifest.json、package.json、package-lock.json、README 直链和文档。在干净的主分支完成构建测试，核对 git 状态、包内文件和校验值。以下为新版本的示例，不要替换或重发已有标签。
 
 ```bash
 npm run pack:plugin
 version="$(node -p 'require("./package.json").version')"
 asset="dsh-jarvis-hud-${version}.tgz"
+stable=dsh-jarvis-hud.tgz
+cp "$asset" "$stable"
+cmp "$asset" "$stable"
 tar -tzf "$asset"
 browser="dist/jarvis-hud-browser-${version}.zip"
 unzip -l "$browser"
-shasum -a 256 "$asset" "$browser"
+shasum -a 256 "$asset" "$stable" "$browser"
 git status -sb
 git ls-remote origin refs/heads/main
 git rev-parse HEAD
-gh release create "v${version}" "$asset" "$browser" --target "$(git rev-parse HEAD)" \
+gh release create "v${version}" "$asset" "$stable" "$browser" --target "$(git rev-parse HEAD)" \
   --title "J.A.R.V.I.S. HUD ${version}" --generate-notes
 ```
 
-仅在本地 HEAD 与目标远端提交一致时发布。GitHub Release 会显示下载文件的摘要。在独立测试环境中用固定版本 .tgz URL 检查安装、启用、恢复原生和卸载。个人配置使用 private 目录。若意外提交敏感值，应先撤销相关密钥并控制暴露范围，单纯更新 .gitignore 不能移除历史。
+仅在本地 HEAD 与目标远端提交一致时发布。GitHub Release 会显示下载文件的摘要。在独立测试环境中分别用固定链接和带版本号的 .tgz URL 检查安装、启用、恢复原生和卸载。个人配置使用 private 目录。若意外提交敏感值，应先撤销相关密钥并控制暴露范围，单纯更新 .gitignore 不能移除历史。

@@ -25,17 +25,25 @@
 
 ## A · DSH 安装与升级
 
+### 在 DSH 聊天框发送一行
+
+```text
+安装或更新到最新版并启用 https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest/download/dsh-jarvis-hud.tgz
+```
+
+使用支持 `plugin_manager` 的会话，按 DSH 提示批准操作。每次主动发送时使用相同地址，指向 GitHub 标为 Latest 的正式版。已安装时应先比较版本。若 DSH 拒绝重复安装或命中旧缓存，先核实[最新发行页](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest)中带版本号的包可用，再用该包重装。不会在后台检查更新。
+
 ### 方式一　粘贴安装地址
 
 打开 DSH 的 **插件 → 添加插件 → 包名或地址**。有些版本的入口叫“安装第三方插件”。只复制下面这一行，粘贴到插件安装框。
 
 ```text
-https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/download/v1.3.0/dsh-jarvis-hud-1.3.0.tgz
+https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest/download/dsh-jarvis-hud.tgz
 ```
 
-核对包名 `dsh-jarvis-hud` 和版本 `1.3.0`，点击 **安装 → 立即启用**。下载、校验及解包由 DSH 安装器管理，无需手动解压、选文件夹或执行构建脚本。宿主保留用户确认。如提示重启，请按宿主指引处理。
+核对包名 `dsh-jarvis-hud` 和发行页的最新版本，点击 **安装 → 立即启用**。下载、校验及解包由 DSH 安装器管理，无需手动解压、选文件夹或执行构建脚本。宿主保留用户确认。如提示重启，请按宿主指引处理。
 
-- 这是固定版本的压缩包地址。不要粘贴到 AI 聊天框，也不要粘贴 Release 网页、引号或带登录参数的 URL。
+- 若需固定版本，使用顶部表格中带版本号的安装包地址。插件安装框只接受地址，请勿附加说明文字。
 - 安装会由运行 DSH 的主机访问 GitHub 及其下载服务，暴露正常请求元数据。插件没有自动更新器。无法访问 GitHub 时，可把已下载的同名文件带到主机，直接粘贴其绝对路径。
 - 从 1.0、1.1 或 1.2 升级可在“添加插件”填入新地址。若旧版本冲突或缓存未更新，先卸载旧版本，再装新版。旧版外观偏好可沿用，语音权限重新确认。
 - 远程 WebUI 需要管理该 DSH 主机的权限。下载和安装发生在主机端，本地麦克风、音色和布局属于打开 WebUI 的浏览器端。

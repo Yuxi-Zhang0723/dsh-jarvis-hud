@@ -1,0 +1,36 @@
+name: Keep the DSH download link working
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  dsh-package:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # Operate on the two release assets only. Never check out, unpack or run package code.
+      - name: Check or attach the stable filename
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          cd "$RUNNER_TEMP"
+          source_name="dsh-jarvis-hud-${TAG#v}.tgz"
+          stable=dsh-jarvis-hud.tgz
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$source_name" --output "$stable"
+          test -s "$stable"
+          names=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if ! grep -Fxq "$stable" <<< "$names"; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$stable"
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$stable" --output published.tgz
+          cmp "$stable" published.tgz
