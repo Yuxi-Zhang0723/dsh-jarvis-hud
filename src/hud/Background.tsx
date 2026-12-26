@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react'
 import type { Settings } from '../settings'
+import { FrameBudget } from './animation'
 import { drawMotion, drawPlate, type Trace, type View } from './plate'
 import { createReactor, type Reactor } from './reactor'
 
@@ -7,6 +8,7 @@ interface Props {
   settings: Settings
   /** Increment on a wake or a fresh assistant response. */
   scan: number
+  onFailure: (message: string) => void
 }
 
 const full: React.CSSProperties = {
@@ -17,171 +19,267 @@ const full: React.CSSProperties = {
   pointerEvents: 'none',
 }
 
+const canvasFailure = '全息画布不可用，请检查浏览器或桌面端的图形设置。'
+const reactorFailure = '三维反应堆不可用，请先关闭三维效果再启用皮肤。'
+const activityEvents = ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const
+
 function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanvasElement, initial: Props) {
-  const base = plate.getContext('2d', { alpha: false })
-  const fx = overlay.getContext('2d')
-  if (!base || !fx) return
-  let { settings, scan } = initial
+  let { settings, scan, onFailure } = initial
+  let base: CanvasRenderingContext2D | null = null
+  let fx: CanvasRenderingContext2D | null = null
   let traces: Trace[] = []
-  let view: View = { w: 0, h: 0, dpr: 1, side: 0, cx: 0, cy: 0 }
+  let view: View = { w: 0, h: 0, side: 0, cx: 0, cy: 0 }
   // Only measure our own CSS anchor, never inspect conversation text or file names.
   const zone = host.parentElement?.querySelector('[data-jv-zone]')
   let renderer: Reactor | null = null
   let surface: HTMLCanvasElement | null = null
-  let pending = 0
+  let pending: number | undefined
+  let timer: number | undefined
   let time = 0
   let scanStart = -Infinity
-  let previous = 0
-  let deadline = 0
   let dirty = true
+  let layout = true
+  let painted = false
   let disposed = false
+  let focused = document.hasFocus()
+  const budget = new FrameBudget()
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+  const observer = new ResizeObserver(resize)
 
   function dropRenderer() {
     if (!surface) return
-    surface.removeEventListener('webglcontextlost', onLost)
+    // Detach before requesting context release so deliberate teardown never
+    // looks like an unexpected GPU failure.
+    surface.removeEventListener('webglcontextlost', lost)
     surface.remove()
-    renderer?.dispose()
-    renderer = null
     surface = null
+    const previous = renderer
+    renderer = null
+    try {
+      previous?.dispose()
+    } catch {
+      // The graphics context may already be gone; always finish DOM cleanup.
+    }
   }
 
-  function onLost() {
+  function cancel() {
+    if (pending !== undefined) cancelAnimationFrame(pending)
+    if (timer !== undefined) window.clearTimeout(timer)
+    pending = timer = undefined
+  }
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    cancel()
+    observer.disconnect()
+    window.removeEventListener('resize', resize)
+    window.removeEventListener('blur', blur)
+    window.removeEventListener('focus', focus)
+    for (const event of activityEvents) window.removeEventListener(event, activity, true)
+    document.removeEventListener('visibilitychange', visibility)
+    reduced.removeEventListener('change', motion)
+    plate.removeEventListener('contextlost', lost)
+    overlay.removeEventListener('contextlost', lost)
     dropRenderer()
-    invalidate()
+    plate.width = overlay.width = 1
+    base = fx = null
+  }
+
+  function fail(message: string) {
+    if (disposed) return
+    dispose()
+    onFailure(message)
+  }
+
+  function lost(event: Event) {
+    fail(event.type === 'webglcontextlost' ? reactorFailure : canvasFailure)
   }
 
   function createSurface() {
-    const canvas = document.createElement('canvas')
-    canvas.style.cssText =
+    surface = document.createElement('canvas')
+    surface.style.cssText =
       'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none'
-    try {
-      renderer = createReactor(canvas)
-    } catch {
-      renderer = null
-    }
-    if (!renderer) return
-    surface = canvas
-    canvas.addEventListener('webglcontextlost', onLost)
-    host.insertBefore(canvas, overlay)
+    surface.addEventListener('webglcontextlost', lost)
+    renderer = createReactor(surface)
+    host.insertBefore(surface, overlay)
   }
 
-  function resize() {
+  function measure() {
     const w = host.clientWidth
     const h = host.clientHeight
     const area = zone?.getBoundingClientRect()
-    const compact = area && area.height > 0 && area.height < h
+    const compact = area && area.height > 0 && area.height < h && area.width > 0
     const cx = compact ? area.left + area.width / 2 : w / 2
     const cy = compact ? area.height / 2 : h / 2
     const side = compact ? Math.min(area.height * 0.87, area.width * 0.65) : Math.min(h * 0.68, w * 0.65)
-    // Bound texture memory on high-resolution screens, including ultrawides.
-    const dpr = Math.min(
-      window.devicePixelRatio || 1,
-      1.75,
-      Math.sqrt(3_300_000 / (w * h)),
-      4096 / Math.max(w, h),
-    )
-    view = { w, h, side, dpr, cx, cy }
-    if (w && h) {
-      for (const canvas of [plate, overlay]) {
-        const ratio = canvas === plate ? dpr : Math.min(1, dpr)
-        const idle = canvas === overlay && !settings.effects
-        canvas.width = idle ? 1 : Math.round(w * ratio)
-        canvas.height = idle ? 1 : Math.round(h * ratio)
-        canvas.getContext('2d')?.setTransform(ratio, 0, 0, ratio, 0, 0)
-      }
-      if (renderer && surface) {
-        surface.style.left = cx + 'px'
-        surface.style.top = cy + 'px'
-        surface.style.width = surface.style.height = side + 'px'
-        renderer.resize(side, Math.min(dpr, 1.6))
+    view = { w, h, side, cx, cy }
+    if (!w || !h) return
+    // A fixed supersampling ceiling and a CSS-area budget, no device queries.
+    const scale = Math.min(1.5, Math.sqrt(3_300_000 / (w * h)), 4096 / Math.max(w, h))
+    base ??= plate.getContext('2d', { alpha: false })
+    fx ??= overlay.getContext('2d')
+    if (!base || !fx) return fail(canvasFailure)
+    for (const [canvas, context] of [
+      [plate, base],
+      [overlay, fx],
+    ] as const) {
+      const ratio = canvas === plate ? scale : Math.min(1, scale)
+      const idle = canvas === overlay && !settings.effects
+      canvas.width = idle ? 1 : Math.max(1, Math.round(w * ratio))
+      canvas.height = idle ? 1 : Math.max(1, Math.round(h * ratio))
+      context.setTransform(ratio, 0, 0, ratio, 0, 0)
+    }
+    if (settings.effects && settings.reactor) {
+      try {
+        if (!renderer) createSurface()
+        if (renderer && surface) {
+          surface.style.left = cx + 'px'
+          surface.style.top = cy + 'px'
+          surface.style.width = surface.style.height = side + 'px'
+          renderer.resize(side, scale)
+        }
+      } catch {
+        return fail(reactorFailure)
       }
     }
-    invalidate()
+    layout = false
+    dirty = true
+  }
+
+  function schedule() {
+    timer = undefined
+    if (disposed || document.hidden || (!focused && painted) || pending !== undefined) return
+    pending = requestAnimationFrame(frame)
   }
 
   function invalidate() {
     dirty = true
-    if (disposed || document.hidden || !view.w || !view.h) {
-      if (pending) cancelAnimationFrame(pending)
-      pending = previous = deadline = 0
-    } else if (!pending) pending = requestAnimationFrame(frame)
+    cancel()
+    schedule()
+  }
+
+  function resize() {
+    layout = true
+    invalidate()
+  }
+
+  // Deliberately ignore the input event, its target, key and coordinates.
+  function activity() {
+    if (focused && settings.adaptive && budget.activity(performance.now())) {
+      cancel()
+      schedule()
+    }
+  }
+
+  function suspend() {
+    cancel()
+    budget.pause()
+    scanStart = -Infinity
+  }
+
+  function blur() {
+    focused = false
+    suspend()
+    if (!painted) schedule()
+  }
+
+  function focus() {
+    focused = true
+    suspend()
+    budget.activity(performance.now())
+    invalidate()
+  }
+
+  function visibility() {
+    if (document.hidden) suspend()
+    else if (document.hasFocus()) focus()
+    else blur()
+  }
+
+  function motion() {
+    suspend()
+    invalidate()
   }
 
   function frame(now: number) {
-    pending = 0
-    if (disposed || document.hidden || !view.w || !view.h || !base || !fx) return
-    const animate = settings.effects && settings.motion && !reduced.matches
-    if (!animate) scanStart = -Infinity
-    if (dirty || now + 0.75 >= deadline) {
-      if (previous && animate) time += Math.min(0.1, (now - previous) / 1000) * settings.speed
-      previous = animate ? now : 0
-      const interval = 1000 / settings.fps
-      deadline = Math.max(now - interval / 2, Math.min(now + 1, deadline || now)) + interval
-      if (renderer) {
-        try {
-          renderer.draw(time * settings.spin, settings.glow ? settings.intensity : 0)
-        } catch {
-          dropRenderer()
-          dirty = true
+    pending = undefined
+    // An unfocused but visible Electron window still needs one initial frame.
+    if (disposed || document.hidden || (!focused && painted)) return
+    try {
+      if (layout) measure()
+      if (disposed || !view.w || !view.h || !base || !fx) return
+      const animate = focused && settings.effects && settings.motion && !reduced.matches
+      const elapsed = budget.tick(now, settings, dirty)
+      if (elapsed !== null) {
+        if (animate) time += elapsed * settings.speed
+        else scanStart = -Infinity
+        if (renderer && (dirty || settings.spin > 0)) {
+          try {
+            renderer.draw(time * settings.spin, settings.glow ? settings.intensity : 0)
+          } catch {
+            return fail(reactorFailure)
+          }
         }
+        if (dirty) {
+          traces = drawPlate(base, view, settings)
+          dirty = false
+        }
+        if (settings.effects) {
+          drawMotion(fx, view, settings, traces, time, ((time - scanStart) * settings.scanSpeed) / 0.95)
+        }
+        painted = true
       }
-      if (dirty) {
-        traces = drawPlate(base, view, settings, !renderer)
-        dirty = false
-      }
-      if (settings.effects) {
-        drawMotion(fx, view, settings, traces, time, ((time - scanStart) * settings.scanSpeed) / 0.95)
-      }
-    }
-    if (
-      animate &&
-      (renderer ||
+      const moving =
+        (renderer && (settings.spin || settings.simulatedMeters || (settings.glow && settings.pulse))) ||
         settings.scanlines ||
-        settings.particles ||
-        settings.grid ||
-        (time - scanStart) * settings.scanSpeed <= 0.95)
-    ) {
-      pending = requestAnimationFrame(frame)
+        (settings.particles && settings.density && settings.drift) ||
+        (settings.grid && settings.flow) ||
+        (time - scanStart) * settings.scanSpeed <= 0.95
+      if (!animate || !moving) {
+        budget.pause()
+        return
+      }
+      const wait = budget.sleep(performance.now())
+      if (wait >= 8) timer = window.setTimeout(schedule, wait)
+      else schedule()
+    } catch {
+      fail(canvasFailure)
     }
   }
 
-  if (settings.effects && settings.reactor) createSurface()
-  const observer = new ResizeObserver(resize)
   observer.observe(host)
   if (zone) observer.observe(zone)
   window.addEventListener('resize', resize)
-  document.addEventListener('visibilitychange', invalidate)
-  reduced.addEventListener('change', invalidate)
-  resize()
+  window.addEventListener('blur', blur)
+  window.addEventListener('focus', focus)
+  for (const event of activityEvents)
+    window.addEventListener(event, activity, { capture: true, passive: true })
+  document.addEventListener('visibilitychange', visibility)
+  reduced.addEventListener('change', motion)
+  plate.addEventListener('contextlost', lost)
+  overlay.addEventListener('contextlost', lost)
+  schedule()
   return {
     update(next: Props) {
+      if (disposed) return
       const old = settings
       settings = next.settings
+      onFailure = next.onFailure
       const hadCore = old.effects && old.reactor
       const hasCore = settings.effects && settings.reactor
-      if (hasCore !== hadCore) {
-        if (hasCore) createSurface()
-        else dropRenderer()
-      }
-      if (scan !== next.scan && settings.effects) {
+      if (hadCore && !hasCore) dropRenderer()
+      if (scan !== next.scan && focused && !document.hidden && settings.effects) {
         scanStart = time
-        if (!pending && !document.hidden && view.w && view.h) pending = requestAnimationFrame(frame)
+        activity()
+        cancel()
+        schedule()
       }
       scan = next.scan
       if (hasCore !== hadCore || settings.effects !== old.effects) resize()
       else if (old !== settings) invalidate()
     },
-    dispose() {
-      disposed = true
-      observer.disconnect()
-      window.removeEventListener('resize', resize)
-      document.removeEventListener('visibilitychange', invalidate)
-      reduced.removeEventListener('change', invalidate)
-      if (pending) cancelAnimationFrame(pending)
-      dropRenderer()
-      plate.width = overlay.width = 1
-    },
+    dispose,
   }
 }
 
@@ -194,11 +292,11 @@ function Stage(props: Props) {
     const stage = mount(host.current!, plate.current!, overlay.current!, props)
     engine.current = stage
     return () => {
-      stage?.dispose()
+      stage.dispose()
       engine.current = undefined
     }
   }, [])
-  useLayoutEffect(() => engine.current?.update(props), [props.settings, props.scan])
+  useLayoutEffect(() => engine.current?.update(props), [props.settings, props.scan, props.onFailure])
   return (
     <div
       aria-hidden="true"

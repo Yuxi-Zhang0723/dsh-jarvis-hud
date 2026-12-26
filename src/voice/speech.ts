@@ -9,7 +9,7 @@ export interface Recognition {
   onresult: ((event: { resultIndex: number; results: SpeechRecognitionResultList }) => void) | null
   onerror: ((event: { error: string }) => void) | null
   onend: (() => void) | null
-  start(track?: MediaStreamTrack): void
+  start(track: MediaStreamTrack): void
   abort(): void
 }
 
@@ -40,6 +40,7 @@ export async function prepareRecognition(
 
   // Setting an unknown property on an older implementation creates a meaningless expando.
   if (typeof recognizer.processLocally === 'boolean' && Constructor.available) {
+    // Capability probe only. Never install a pack or send audio here.
     const status = await Constructor.available({ langs: [language], processLocally: true })
     if (status === 'available') {
       recognizer.processLocally = true
@@ -47,8 +48,20 @@ export async function prepareRecognition(
       return
     }
   }
-  if (wake || !allowCloud) return
+  // A browser-managed route can send audio to a provider. This requires an
+  // explicit current consent and is NEVER permitted for wake detection.
+  if (wake || allowCloud !== true) return
   return { recognizer, local: false }
+}
+
+/**
+ * Higher sensitivity lowers the minimum confidence. A missing or zero score
+ * cannot authenticate the wake word. The explicit one-shot button still works.
+ */
+export function confidentWake(confidence: number | undefined, sensitivity: number): boolean {
+  if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence > 1) return false
+  const level = Number.isFinite(sensitivity) ? Math.max(0, Math.min(1, sensitivity)) : 0.5
+  return confidence >= (95 - 60 * level) / 100
 }
 
 /** A wake word must start the final utterance, not appear in an unrelated sentence. */
@@ -102,7 +115,7 @@ export function chooseVoice<T extends VoiceInfo>(
   for (const voice of voices) {
     const tag = voice.lang.replace(/_/g, '-').toLowerCase()
     if (tag.split('-')[0] !== locale.split('-')[0]) continue
-    if (voice.localService !== true && !(allowCloud && voice.localService === false)) continue
+    if (voice.localService !== true && !(allowCloud === true && voice.localService === false)) continue
     const score =
       (voice.localService ? 8 : 0) +
       (tag === locale ? 4 : 0) +

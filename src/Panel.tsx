@@ -1,4 +1,6 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import { useSafetyLayout } from './layout'
+import { useConsent } from './consent'
 import type { Runtime } from './runtime'
 import { cinema, performanceMode } from './settings'
 export type Props = { runtime: Runtime; state: ReturnType<Runtime['snapshot']> }
@@ -62,10 +64,8 @@ export function Panel(props: Props) {
     runtime: r,
     state: { settings: s, voice: v, status, quick },
   } = props
-  const ref = useRef<HTMLElement>(null)
+  const consent = useConsent(v.phase === 'confirm')
   const [time, setTime] = useState(() => new Date())
-  const [coord, setCoord] = useState<{ x: number; y: number }>()
-  const drag = useRef<{ id: number; x: number; y: number }>(undefined)
   const [narrow, setNarrow] = useState(() => window.innerWidth < 1120)
   const [expanded, setExpanded] = useState(false)
   const active = !['idle', 'error'].includes(v.phase)
@@ -74,31 +74,18 @@ export function Panel(props: Props) {
     s.effects && s.motion && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
       ? Math.floor(((time.getTime() / 1000) * s.speed * s.scanSpeed) % 100)
       : 64
-  const clamp = (x: number, y: number) => {
-    const b = ref.current?.getBoundingClientRect()
-    return {
-      x: Math.max(6, Math.min(x, innerWidth - (b?.width ?? 0) - 8)),
-      y: Math.max(6, Math.min(y, innerHeight - (b?.height ?? 0) - 8)),
-    }
-  }
+  useEffect(() => {
+    const resize = () => setNarrow(innerWidth < 1120)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
   useEffect(() => {
     if (folded) return
-    const tick = window.setInterval(() => setTime(new Date()), 1000)
-    return () => clearInterval(tick)
+    const id = window.setInterval(() => {
+      if (!document.hidden && document.hasFocus()) setTime(new Date())
+    }, 1000)
+    return () => clearInterval(id)
   }, [folded])
-  useLayoutEffect(() => {
-    function resize() {
-      setNarrow(innerWidth < 1120)
-      setCoord((p) => (p ? clamp(p.x, p.y) : p))
-    }
-    const ro = new ResizeObserver(resize)
-    ro.observe(ref.current!)
-    window.addEventListener('resize', resize)
-    return () => {
-      ro.disconnect()
-      window.removeEventListener('resize', resize)
-    }
-  }, [])
   const display = time.toTimeString().slice(0, 8)
   const action = (icon: keyof typeof paths, title: string, click: () => void, disabled = false) => (
     <button type="button" title={title} aria-label={title} onClick={click} disabled={disabled}>
@@ -107,103 +94,161 @@ export function Panel(props: Props) {
   )
   const message = v.phase === 'confirm' ? '核对后发送到当前会话' : s.voice ? v.message : '语音未启用'
   return (
-    <aside
-      ref={ref}
-      className={'jv jv-panel' + (folded ? ' jv-mini' : '')}
-      aria-label="J.A.R.V.I.S. 状态"
-      style={coord ? { left: coord.x, top: coord.y, right: 'auto' } : undefined}
-    >
-      {folded ? (
-        action('core', '展开全息面板', () => {
-          setExpanded(true)
-          r.patch({ collapsed: false })
-        })
-      ) : (
-        <>
-          <header>
-            <div
-              className="jv-grip"
-              title="拖动面板，双击复位"
-              onDoubleClick={() => setCoord(undefined)}
-              onPointerDown={(e) => {
-                if (!e.isPrimary || e.button !== 0) return
-                const b = ref.current!.getBoundingClientRect()
-                drag.current = { id: e.pointerId, x: e.clientX - b.left, y: e.clientY - b.top }
-                e.currentTarget.setPointerCapture(e.pointerId)
-              }}
-              onPointerMove={(e) => {
-                const d = drag.current
-                if (d?.id === e.pointerId) setCoord(clamp(e.clientX - d.x, e.clientY - d.y))
-              }}
-              onLostPointerCapture={() => {
-                drag.current = undefined
-              }}
-            >
-              <Glyph name="core" /> J.A.R.V.I.S.
-            </div>
-            {action('menu', '界面设置', r.toggleQuick)}
-            {action('fold', '折叠并停止语音', () => {
-              setExpanded(false)
-              r.patch({ collapsed: true })
-            })}
-            {action('close', '隐藏面板并关闭语音', () => r.patch({ panel: false }))}
-          </header>
-          <div className="jv-body">
-            <div className="jv-line">
-              <time>{display}</time>
-              <span className="jv-status">{labels[status]}</span>
-            </div>
-            <div className="jv-line jv-micro">
-              <span>SCAN / 模拟</span>
-              <b>{String(pct).padStart(2, '0')} %</b>
-            </div>
-            <div className="jv-meter">
-              <div style={{ width: pct + '%' }} />
-            </div>
-            <Signal {...props} />
-            <div className="jv-line jv-micro">
-              <span>
-                {v.wave === 'live'
-                  ? 'LIVE / 实时波形'
-                  : v.wave === 'simulated'
-                    ? 'SYNTH / 模拟波形'
-                    : 'AUDIO / 待机'}
-              </span>
-              <span>{s.cloudAsr || s.cloudTts ? 'CLOUD ALLOWED' : 'LOCAL ONLY'}</span>
-            </div>
-            <div className="jv-line jv-command">
-              <span role="status">{message}</span>
-              {active ? (
-                <>
-                  {v.phase === 'confirm' && action('ok', '确认发送', () => void r.voice.confirm())}
-                  {action('stop', '停止或取消', r.voice.stop)}
-                </>
-              ) : s.voice ? (
-                <>
-                  {action('listen', '监听唤醒词 Jarvis', () => r.start(true))}
-                  {action('mic', '单次语音输入', () => r.start())}
-                </>
-              ) : (
-                <button type="button" onClick={() => r.patch({ voice: true })}>
-                  启用语音
-                </button>
+    <>
+      {v.phase === 'confirm' && consent.dialog}
+      <aside
+        data-jv-panel="console"
+        className={'jv jv-panel' + (folded ? ' jv-mini' : '')}
+        aria-label="J.A.R.V.I.S. 状态"
+      >
+        {folded ? (
+          action('core', '展开全息面板', () => {
+            setExpanded(true)
+            r.patch({ collapsed: false })
+          })
+        ) : (
+          <>
+            <header>
+              <div className="jv-grip" title="拖动面板，双击复位">
+                <Glyph name="core" /> J.A.R.V.I.S.
+              </div>
+              {action('menu', '界面设置', r.toggleQuick)}
+              {action('fold', '折叠并停止语音', () => {
+                setExpanded(false)
+                r.patch({ collapsed: true })
+              })}
+              {action('close', '隐藏面板并关闭语音', () => r.patch({ panel: false }))}
+            </header>
+            <div className="jv-body">
+              <div className="jv-line">
+                <time>{display}</time>
+                <span className="jv-status">{labels[status]}</span>
+              </div>
+              <div className="jv-line jv-micro">
+                <span>SCAN / 模拟</span>
+                <b>{String(pct).padStart(2, '0')} %</b>
+              </div>
+              <div className="jv-meter">
+                <div style={{ width: pct + '%' }} />
+              </div>
+              <Signal {...props} />
+              <div className="jv-line jv-micro">
+                <span>
+                  {v.wave === 'live'
+                    ? 'LIVE / 实时波形'
+                    : v.wave === 'simulated'
+                      ? 'SYNTH / 模拟波形'
+                      : 'AUDIO / 待机'}
+                </span>
+                <span>{s.cloudAsr || s.cloudTts ? 'CLOUD ALLOWED' : 'LOCAL ONLY'}</span>
+              </div>
+              <div className="jv-line jv-command">
+                <span role="status">{message}</span>
+                {active ? (
+                  <>
+                    {v.phase === 'confirm' &&
+                      action('ok', '确认发送', () =>
+                        consent.ask('send', () => {
+                          if (r.snapshot().voice === v) void r.voice.confirm()
+                        }),
+                      )}
+                    {action('stop', '停止或取消', r.voice.stop)}
+                  </>
+                ) : s.voice ? (
+                  <>
+                    {action('listen', '监听唤醒词 Jarvis', () => r.start(true))}
+                    {action('mic', '单次语音输入', () => r.start())}
+                  </>
+                ) : (
+                  <button type="button" onClick={() => r.patch({ voice: true })}>
+                    启用语音
+                  </button>
+                )}
+              </div>
+              {v.phase === 'confirm' && <div className="jv-draft">{v.draft}</div>}
+              {quick && (
+                <div className="jv-quick">
+                  <div className="jv-line">
+                    <button onClick={() => r.patch(cinema)}>电影</button>
+                    <button onClick={() => r.patch(performanceMode)}>性能</button>
+                    <button onClick={() => r.patch({ hud: !s.hud })}>{s.hud ? '关' : '开'}背景</button>
+                  </div>
+                  {s.voice && <button onClick={() => r.patch({ voice: false })}>关闭语音</button>}
+                  <span>完整选项在设置 → J.A.R.V.I.S.</span>
+                </div>
               )}
             </div>
-            {v.phase === 'confirm' && <div className="jv-draft">{v.draft}</div>}
-            {quick && (
-              <div className="jv-quick">
-                <div className="jv-line">
-                  <button onClick={() => r.patch(cinema)}>电影</button>
-                  <button onClick={() => r.patch(performanceMode)}>性能</button>
-                  <button onClick={() => r.patch({ hud: !s.hud })}>{s.hud ? '关' : '开'}背景</button>
-                </div>
-                {s.voice && <button onClick={() => r.patch({ voice: false })}>关闭语音</button>}
-                <span>完整选项在设置 → J.A.R.V.I.S.</span>
-              </div>
-            )}
+          </>
+        )}
+      </aside>
+    </>
+  )
+}
+
+function Instruments({ runtime: r, state: { settings: s } }: Props) {
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    if (
+      s.instrumentsFolded ||
+      !s.motion ||
+      !s.effects ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return
+    const id = window.setInterval(() => {
+      if (!document.hidden && document.hasFocus()) setTick((n) => (n + 1) % 120)
+    }, 1000)
+    return () => clearInterval(id)
+  }, [s.instrumentsFolded, s.effects, s.motion])
+  const points = Array.from({ length: 56 }, (_, i) => {
+    const angle = ((i + tick) * Math.PI) / 12
+    return i * 4 + ',' + (21 + 10 * Math.sin(angle) + 3 * Math.cos(3 * angle)).toFixed(1)
+  }).join(' ')
+  return (
+    <aside className="jv jv-panel jv-instruments" data-jv-panel="instruments" aria-label="反应堆模拟仪表">
+      <header>
+        <div className="jv-grip" title="拖动面板，双击复位">
+          <Glyph name="core" />
+          ARC　/　模拟
+        </div>
+        <button
+          aria-label={s.instrumentsFolded ? '展开仪表' : '折叠仪表'}
+          onClick={() => r.patch({ instrumentsFolded: !s.instrumentsFolded })}
+        >
+          <Glyph name={s.instrumentsFolded ? 'listen' : 'fold'} />
+        </button>
+        <button aria-label="隐藏仪表" onClick={() => r.patch({ diagnostics: false })}>
+          <Glyph name="close" />
+        </button>
+      </header>
+      {!s.instrumentsFolded && (
+        <div className="jv-body">
+          <div className="jv-line">
+            <span className="jv-micro">COIL　/　07</span>
+            <b>{(97 + 1.6 * Math.sin((tick * Math.PI) / 12)).toFixed(1)} %</b>
           </div>
-        </>
+          <svg aria-hidden="true" width="100%" viewBox="0 0 220 42" fill="none">
+            <path stroke="#20607a" strokeDasharray="2 4" d="M0 21H220M0 6H220M0 36H220" />
+            <polyline points={points} stroke="#00e8ff" strokeWidth="1.4" />
+          </svg>
+          <div className="jv-line jv-micro">
+            <span>模拟信号</span>
+            <button disabled={!s.hud || !s.effects || !s.motion} onClick={r.scan}>
+              扫描
+            </button>
+          </div>
+        </div>
       )}
     </aside>
+  )
+}
+export function Panels(props: Props) {
+  const { settings: s, layoutRevision } = props.state
+  const root = useSafetyLayout(props.runtime, s.enabled, layoutRevision)
+  return (
+    <div ref={root} data-jv-panels="">
+      {s.panel && <Panel {...props} />}
+      {s.diagnostics && <Instruments {...props} />}
+    </div>
   )
 }

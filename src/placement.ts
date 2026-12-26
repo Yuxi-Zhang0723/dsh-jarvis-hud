@@ -1,0 +1,94 @@
+/** Geometry only. No text, form value, file name, account or screen capture. */
+export type PanelId = 'console' | 'instruments'
+export type Point = { x: number; y: number }
+export type Size = { width: number; height: number }
+export type Box = Point & Size
+export type Layout = Partial<Record<PanelId, Point>>
+export const layoutKey = 'dsh.jarvis.layout.v1'
+const unit = (v: number) => Math.max(0, Math.min(1, v))
+export function parseLayout(value: string | null): Layout {
+  const result: Layout = {}
+  try {
+    const data = JSON.parse(value || '{}')
+    for (const key of ['console', 'instruments'] as const) {
+      const point = data?.[key]
+      if (Number.isFinite(point?.x) && Number.isFinite(point?.y))
+        result[key] = { x: unit(point.x), y: unit(point.y) }
+    }
+  } catch {
+    /* Malformed positions never affect controls. */
+  }
+  return result
+}
+export function readLayout(): Layout {
+  try {
+    return parseLayout(localStorage.getItem(layoutKey))
+  } catch {
+    return {}
+  }
+}
+export function saveLayout(value: Layout) {
+  try {
+    if (Object.keys(value).length) localStorage.setItem(layoutKey, JSON.stringify(value))
+    else localStorage.removeItem(layoutKey)
+  } catch {
+    /* Current-window layout still works without storage. */
+  }
+}
+export function normalize(pos: Point, box: Size, view: Size): Point {
+  return {
+    x: unit(pos.x / Math.max(1, view.width - box.width)),
+    y: unit(pos.y / Math.max(1, view.height - box.height)),
+  }
+}
+export function overlaps(a: Box, b: Box, gap = 8) {
+  return (
+    a.x < b.x + b.width + gap &&
+    a.x + a.width + gap > b.x &&
+    a.y < b.y + b.height + gap &&
+    a.y + a.height + gap > b.y
+  )
+}
+
+/** Prefer the nearest safe edge. If no safe space is available, yield to the host. */
+export function place(
+  id: PanelId,
+  size: Size,
+  view: Size,
+  obstacles: readonly Box[],
+  preferred?: Point,
+): Box | undefined {
+  const w = view.width - size.width,
+    h = view.height - size.height
+  const top = Math.min(62, Math.max(8, h - 8))
+  if (w < 16 || h < 16 || size.width < 1 || size.height < 1) return
+  const x = Math.min(w - 8, Math.max(8, preferred ? preferred.x * w : w - 22))
+  const y = Math.min(h - 8, Math.max(top, preferred ? preferred.y * h : id === 'console' ? 78 : 344))
+  const box = (x: number, y: number): Box => ({ x, y, ...size })
+  const free = (a: Box) => !obstacles.some((b) => overlaps(a, b))
+  const target = box(x, y)
+  if (free(target)) return target
+  const xs = new Set([x, 8, w - 8]),
+    ys = new Set([y, top, h - 8])
+  // Bound worst-case work on large conversations. Always check all visible obstacles.
+  for (const b of obstacles.slice(0, 64)) {
+    for (const n of [b.x - size.width - 8, b.x + b.width + 8]) if (n >= 8 && n <= w - 8) xs.add(n)
+    for (const n of [b.y - size.height - 8, b.y + b.height + 8]) if (n >= top && n <= h - 8) ys.add(n)
+  }
+  const byDistance = (axis: number) => (a: number, b: number) => Math.abs(a - axis) - Math.abs(b - axis)
+  const sortedX = [...xs].sort(byDistance(x)).slice(0, 32)
+  const sortedY = [...ys].sort(byDistance(y)).slice(0, 32)
+  let best: Box | undefined,
+    min = Infinity
+  for (const left of sortedX)
+    for (const above of sortedY) {
+      const distance = (left - x) ** 2 + (above - y) ** 2
+      if (distance >= min) break
+      const next = box(left, above)
+      if (free(next)) {
+        best = next
+        min = distance
+      }
+    }
+  return best
+}

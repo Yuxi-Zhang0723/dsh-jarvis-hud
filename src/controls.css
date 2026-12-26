@@ -340,3 +340,86 @@ body:has([data-jv-fx]) .jv-panel {
     flex-wrap: wrap;
   }
 }
+[data-jv-back],
+[data-jv-back] * {
+  pointer-events: none !important;
+}
+[data-jv-panels] {
+  display: contents;
+  pointer-events: none;
+}
+[data-jv-panel] {
+  visibility: hidden;
+  z-index: 1;
+}
+.jv-instruments {
+  width: min(245px, calc(100vw - 24px));
+}
+.jv-instruments b {
+  color: #ffb467;
+  font-size: 16px;
+  font-weight: 500;
+}
+.jv-instruments .jv-body > svg {
+  margin: 5px 0;
+  display: block;
+}
+.jv-notice {
+  width: min(420px, calc(100vw - 26px));
+  padding: 22px;
+  border: 1px solid #437998;
+  margin: auto;
+  border-radius: 16px;
+  background: #061522;
+  color: #d8f6ff;
+  box-shadow: 0 18px 52px #000a;
+  pointer-events: auto;
+}
+.jv-notice::backdrop {
+  background: #020913bc;
+}
+.jv-notice small {
+  color: #ffb35c;
+  letter-spacing: 0.08em;
+}
+.jv-notice h3 {
+  font-size: 17px;
+  margin: 12px 0;
+}
+.jv-notice p {
+  color: #c1ddec;
+  font: 14px/1.6 system-ui;
+  margin: 10px 0;
+}
+.jv-notice footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+.jv-notice footer button:last-child {
+  color: #ffcb87;
+  border-color: #91603e;
+  background: #2c211c;
+}
+.jv-settings textarea {
+  display: block;
+  width: 100%;
+  background: #061222;
+  border: 1px solid #285470;
+  border-radius: 8px;
+  color: #abddfa;
+  margin: 10px 0;
+  padding: 8px;
+  font: 12px/1.6 monospace;
+}
+.jv-settings summary {
+  cursor: pointer;
+  color: #85eaff;
+}
+.jv-settings details {
+  margin: 10px 0;
+}
+.jv-settings [role='alert'] {
+  color: #ffb467;
+}

@@ -157,16 +157,30 @@ function plasma() {
 }
 
 export interface Reactor {
-  resize(side: number, dpr: number): void
+  resize(side: number, scale: number): void
   draw(time: number, intensity: number): void
   dispose(): void
 }
 
 /** No texture URLs, loaders, post-processing or WebGL readbacks. */
-export function createReactor(canvas: HTMLCanvasElement): Reactor | null {
+export function createReactor(canvas: HTMLCanvasElement): Reactor {
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, powerPreference: 'low-power' })
-  if (!gl) return null
-  const renderer = new WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true })
+  if (!gl) throw new Error('WebGL2 unavailable')
+  let renderer: WebGLRenderer | undefined
+  try {
+    renderer = new WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true })
+    renderer.debug.onShaderError = () => {
+      throw new Error('Shader compilation failed')
+    }
+    return assemble(renderer)
+  } catch (error) {
+    renderer?.dispose()
+    if (!gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext()
+    throw error
+  }
+}
+
+function assemble(renderer: WebGLRenderer): Reactor {
   const scene = new Scene()
   const camera = new PerspectiveCamera(36, 1, 180, 530)
   camera.position.z = 360
@@ -186,8 +200,8 @@ export function createReactor(canvas: HTMLCanvasElement): Reactor | null {
   body.add(...layers)
   scene.add(body)
   return {
-    resize(side, dpr) {
-      const pixels = Math.min(1280, Math.round(side * dpr))
+    resize(side, scale) {
+      const pixels = Math.min(1280, Math.max(1, Math.round(side * scale)))
       renderer.setSize(pixels, pixels, false)
     },
     draw(time, intensity) {

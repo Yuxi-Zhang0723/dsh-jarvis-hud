@@ -1,8 +1,10 @@
 import type { Settings } from '../settings'
 import { AudioGraph } from './audio'
+import { microphone, monitorPlayback, permissionDenied } from './microphone'
 import {
   afterWakeWord,
   chooseVoice,
+  confidentWake,
   phrases,
   prepareRecognition,
   skinCommand,
@@ -23,6 +25,7 @@ export interface VoiceOptions {
   update: (state: VoiceState) => void
   scan: () => void
   send: (text: string) => boolean | Promise<boolean>
+  fallback?: (message: string) => void
   /** Trusted local synthesizer only. No endpoint, filesystem path or secret goes into this client. */
   bridge?: (
     text: string,
@@ -48,6 +51,10 @@ function policy(s: Settings): string {
     s.rate,
     s.volume,
     s.systemVoice,
+    s.wakeSensitivity,
+    s.noiseSuppression,
+    s.bargeIn,
+    s.sound,
   ].join('|')
 }
 
@@ -63,6 +70,8 @@ export class VoiceController {
   private timer?: ReturnType<typeof setTimeout>
   private preferences: string
   private disposed = false
+  private tone?: AbortController
+  private voiceScan = false
 
   constructor(private readonly io: VoiceOptions) {
     this.preferences = policy(io.settings())
@@ -89,8 +98,60 @@ export class VoiceController {
     this.io.update(this.state)
   }
 
+  /** No microphone or network. A voice-triggered scan already has its own cue. */
+  scanTone(): void {
+    const s = this.io.settings()
+    if (this.disposed || !s.enabled || s.sound !== true || !s.volume || !foreground()) return
+    if (
+      this.voiceScan ||
+      this.tone ||
+      ['wake', 'listening', 'speaking', 'starting'].includes(this.state.phase)
+    )
+      return
+    const tone = (this.tone = new AbortController())
+    const timer = setTimeout(() => tone.abort(), 250)
+    tone.signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        this.tone = undefined
+      },
+      { once: true },
+    )
+    try {
+      const graph = new AudioGraph(tone.signal)
+      if (graph.running) graph.chirp(s.volume, true)
+      else
+        void graph.ready
+          .then(() => {
+            if (!graph.chirp(s.volume, true)) tone.abort()
+          })
+          .catch(() => tone.abort())
+    } catch {
+      // Autoplay restrictions must never block the visual scan.
+      tone.abort()
+    }
+  }
+
+  private wakeCue(graph: AudioGraph, s: Settings): boolean {
+    this.voiceScan = true
+    try {
+      this.io.scan()
+    } finally {
+      this.voiceScan = false
+    }
+    if (s.sound !== true) return false
+    try {
+      return graph.chirp(s.volume)
+    } catch {
+      return false
+    }
+  }
+
   private release(): void {
     clearTimeout(this.timer)
+    this.timer = undefined
+    this.tone?.abort()
     this.operation?.abort()
     this.operation = undefined
     this.graph = undefined
@@ -106,6 +167,12 @@ export class VoiceController {
   private fail(message: string): void {
     this.release()
     this.set('error', message)
+  }
+
+  private denied(): void {
+    const message = '麦克风未授权，已停止语音'
+    this.fail(message)
+    this.io.fallback?.(message)
   }
 
   private timeout(ms: number) {
@@ -129,7 +196,7 @@ export class VoiceController {
     return !signal.aborted && this.allowed() && this.preferences === policy(this.io.settings())
   }
 
-  /** The browser owns any download. Call only from the dedicated opt-in button. */
+  /** Network: the browser may download a language pack. Dedicated opt-in button only. */
   async installLanguage(): Promise<void> {
     if (!this.allowed()) return this.fail('请在前台启用语音交互')
     const host = window as SpeechWindow
@@ -137,6 +204,7 @@ export class VoiceController {
     if (!Constructor?.install || !Constructor.available) return this.fail('浏览器不支持安装本地语言包')
     const signal = this.begin()
     this.set('starting', '浏览器正在准备语言包')
+    this.timeout(120_000)
     try {
       const ok = await Constructor.install({ langs: [this.io.settings().language], processLocally: true })
       if (!this.current(signal)) return
@@ -170,10 +238,11 @@ export class VoiceController {
         )
       const { recognizer, local } = result
       this.set('starting', local ? '本地识别 · 等待麦克风授权' : '浏览器识别 · 可能上传录音')
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-      // getUserMedia has no AbortSignal. A late permission grant must not leak a live track.
-      const stopTracks = () => stream.getTracks().forEach((track) => track.stop())
-      if (!this.current(signal)) return stopTracks()
+      // Local permission request. This plugin-owned stream is the only source
+      // used to draw a live waveform. Stop it before any transcript is submitted.
+      const input = await microphone(signal, s.noiseSuppression === true, this.stop)
+      if (!input) return
+      if (!this.current(signal)) return input.stop()
       let halted = false
       const halt = () => {
         if (halted) return
@@ -184,15 +253,10 @@ export class VoiceController {
         } catch {
           /* May already have ended. */
         }
-        stopTracks()
+        input.stop()
       }
       signal.addEventListener('abort', halt, { once: true })
-      const track = stream.getAudioTracks()[0]
-      if (!track || track.readyState !== 'live') return this.fail('麦克风不可用')
-      track.onended = () => {
-        if (!halted && !signal.aborted) this.stop()
-      }
-      graph.microphone(stream)
+      graph.microphone(input.stream)
       let waiting = wake
       recognizer.onresult = (event) => {
         if (halted || !this.current(signal)) return
@@ -203,12 +267,11 @@ export class VoiceController {
           if (!text) continue
           let chirped = false
           if (waiting) {
+            if (!confidentWake(result[0]?.confidence, s.wakeSensitivity)) continue
             text = afterWakeWord(text)
             if (text === undefined) continue
             waiting = false
-            this.io.scan()
-            graph.chirp(s.volume)
-            chirped = true
+            chirped = this.wakeCue(graph, s)
             this.set('listening', '已唤醒 · 请说指令', 'live')
             this.timeout(15_000)
             if (!text) continue
@@ -227,31 +290,32 @@ export class VoiceController {
       }
       recognizer.onerror = (event) => {
         if (signal.aborted || halted) return
-        this.fail(
-          event.error === 'not-allowed'
-            ? '麦克风未授权'
-            : event.error === 'no-speech'
-              ? '没有听到语音'
-              : '识别服务不可用，已停止',
-        )
+        if (event.error === 'not-allowed') return this.denied()
+        this.fail(event.error === 'no-speech' ? '没有听到语音' : '识别服务不可用，已停止')
       }
       recognizer.onend = () => {
         if (!halted && !signal.aborted) this.stop()
       }
-      recognizer.start(track)
-      if (halted || !this.current(signal)) return
-      if (!wake) {
-        this.io.scan()
-        graph.chirp(s.volume)
+      // Network boundary: only an explicitly opted-in one-shot browser service
+      // may process audio remotely. Wake always requires processLocally=true.
+      // Older engines can ignore optional arguments. Never retry start() without
+      // the track or silently switch recognition services after an error.
+      if (local ? recognizer.processLocally !== true : wake || s.cloudAsr !== true) {
+        return this.fail('识别模式不可用，已停止')
       }
+      recognizer.start(input.track)
+      if (halted || !this.current(signal)) return
+      if (!wake) this.wakeCue(graph, s)
       this.set(
         wake ? 'wake' : 'listening',
         wake ? '本地监听 · 请说 Jarvis' : local ? '本地识别 · 请说指令' : '浏览器识别 · 可能上传录音',
         'live',
       )
       this.timeout(wake ? 120_000 : 15_000)
-    } catch {
-      if (!signal.aborted) this.fail('无法启动识别，请检查语音支持与麦克风权限')
+    } catch (error) {
+      if (signal.aborted) return
+      if (permissionDenied(error)) return this.denied()
+      this.fail('无法启动识别，请检查音轨支持与麦克风权限')
     }
   }
 
@@ -280,8 +344,11 @@ export class VoiceController {
     // A local model may finish before the prompt admission promise settles.
     // 'sending' lets a new reply take the playback lifetime without replacing it on late ACK.
     this.set('sending', '正在提交给 DSH')
+    this.timeout(60_000)
     let sent = false
     try {
+      // DSH controls all model/tool/network access after manual confirmation
+      // or explicit auto-send. No microphone stream is passed to the host.
       sent = await this.io.send(text)
     } catch {
       /* Never log the transcript. */
@@ -335,6 +402,34 @@ export class VoiceController {
     this.speakSystem(synth, text, s, signal)
   }
 
+  /** Opt-in local interruption is armed only when audio actually starts. */
+  private watchInterruption(signal: AbortSignal, s: Settings) {
+    if (
+      s.bargeIn !== true ||
+      !s.panel ||
+      s.collapsed ||
+      !this.current(signal) ||
+      !window.isSecureContext ||
+      !navigator.mediaDevices?.getUserMedia
+    )
+      return
+    const message = this.state.message
+    void monitorPlayback(
+      signal,
+      s.noiseSuppression === true,
+      () => {
+        if (!signal.aborted) this.stop()
+      },
+      (active) => {
+        if (this.current(signal))
+          this.set('speaking', active ? message + ' · 麦克风开启' : message, 'simulated')
+      },
+      () => {
+        if (!signal.aborted) this.denied()
+      },
+    )
+  }
+
   private speakSystem(synth: SpeechSynthesis, text: string, s: Settings, signal: AbortSignal) {
     const voices = synth.getVoices()
     const candidates = s.systemVoice ? voices.filter((v) => v.voiceURI === s.systemVoice) : voices
@@ -342,11 +437,12 @@ export class VoiceController {
     if (!voice) return this.fail('没有符合当前语言和隐私设置的音色')
     const parts = phrases(text)
     let current: SpeechSynthesisUtterance | undefined
+    let started = false
     signal.addEventListener(
       'abort',
       () => {
         if (!current) return
-        current.onend = current.onerror = null
+        current.onstart = current.onpause = current.onend = current.onerror = null
         // The Web Speech queue is shared. Never cancel it when we own no utterance.
         synth.cancel()
       },
@@ -363,16 +459,37 @@ export class VoiceController {
       line.pitch = 0.9
       line.rate = s.rate
       line.volume = s.volume
+      line.onstart = () => {
+        if (started || current !== line || !this.current(signal)) return
+        started = true
+        this.watchInterruption(signal, s)
+      }
+      line.onpause = () => {
+        // Never leave an interruption microphone armed for a paused playback.
+        if (current === line && s.bargeIn) this.stop()
+      }
       line.onend = () => {
+        if (current !== line) return
         current = undefined
         queueMicrotask(next)
       }
       line.onerror = () => {
+        if (current !== line) return
         current = undefined
         if (!signal.aborted) this.fail('系统语音播放失败')
       }
       this.timeout(90_000)
       try {
+        // Network boundary: a remote system voice can transmit this phrase.
+        // Reject an implicit voice, a changed service or revoked cloud consent.
+        if (
+          !line.voice ||
+          line.voice.localService !== voice.localService ||
+          (line.voice.localService !== true && !(line.voice.localService === false && s.cloudTts === true))
+        ) {
+          current = undefined
+          return this.fail('系统音色未通过本地检查')
+        }
         synth.speak(line)
       } catch {
         this.fail('系统语音播放失败')
@@ -388,6 +505,8 @@ export class VoiceController {
     this.timeout(90_000)
     try {
       const graph = (this.graph = new AudioGraph(signal))
+      // External boundary. The explicitly selected local provider receives
+      // text, never audio or credentials. A bridge failure does not change route.
       const blob = await this.io.bridge(text, {
         language: s.language,
         rate: s.rate,
@@ -400,13 +519,14 @@ export class VoiceController {
       })
       if (!this.current(signal)) return
       clearTimeout(this.timer)
-      this.set('speaking', '本地合成', 'live')
+      this.set('speaking', '本地合成', 'simulated')
+      this.watchInterruption(signal, s)
     } catch {
       if (!signal.aborted) this.fail('本地语音合成或播放失败')
     }
   }
 
-  /** System speechSynthesis exposes no PCM. The UI must label this fallback as simulated. */
+  /** All playback animations are synthetic. Only a plugin-owned mic produces live data. */
   samples(out: Uint8Array): void {
     if (this.state.wave === 'live' && this.graph) return this.graph.read(out)
     if (this.state.wave !== 'simulated') {

@@ -1,10 +1,14 @@
 import React, { useState, useEffect } from 'react'
-import { bounds, cinema, performanceMode, shortcut, type Settings } from './settings'
+import { bounds, cinema, performanceMode, shortcut, type Settings, encode, restore } from './settings'
+import { useConsent } from './consent'
 import type { Props } from './Panel'
 type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
 const effects: [Flag, string][] = [
   ['hud', 'HUD 背景'],
   ['panel', '悬浮面板'],
+  ['diagnostics', '独立仪表面板'],
+  ['adaptive', '空闲自动降帧'],
+  ['sound', '本地提示与扫描音'],
   ['effects', '特效总开关'],
   ['motion', '动态效果'],
   ['reactor', '三维反应堆'],
@@ -16,9 +20,10 @@ const effects: [Flag, string][] = [
   ['hover', '悬浮流光'],
   ['stream', '流式入场'],
   ['replyScan', '回复扫描'],
-  ['telemetry', '模拟仪表'],
+  ['simulatedMeters', '模拟仪表'],
 ]
 const sliders = {
+  wakeSensitivity: '唤醒灵敏度',
   spin: '反应堆转速',
   drift: '粒子速度',
   flow: '电路流速',
@@ -32,12 +37,15 @@ const sliders = {
   rate: '朗读速度',
   volume: '音量',
 }
-export function SettingsPage({ runtime: r, state: { settings: s, voice: v } }: Props) {
+export function SettingsPage({ runtime: r, state: { settings: s, voice: v, failure } }: Props) {
+  const consent = useConsent()
+  const [configuration, setConfiguration] = useState('')
   const [hint, setHint] = useState('')
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   useEffect(() => {
-    const synth = window.speechSynthesis
-    if (!s.voice || s.tts !== 'system' || !synth || typeof synth.getVoices !== 'function') {
+    // Do not initialize the browser voice catalog before opt-in.
+    const synth = s.voice && s.tts === 'system' ? window.speechSynthesis : undefined
+    if (!synth || typeof synth.getVoices !== 'function') {
       setVoices([])
       return
     }
@@ -62,7 +70,17 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v } }: P
         type="checkbox"
         checked={s[k]}
         disabled={disabled}
-        onChange={(e) => r.patch({ [k]: e.currentTarget.checked })}
+        onChange={(e) => {
+          const yes = e.currentTarget.checked
+          if (
+            yes &&
+            (k === 'cloudTts' || k === 'cloudAsr' || k === 'autoRead' || k === 'autoSend' || k === 'bargeIn')
+          ) {
+            consent.ask(k, () => {
+              if (r.snapshot().settings.voice) r.patch({ [k]: true })
+            })
+          } else r.patch({ [k]: yes })
+        }}
       />
     </label>
   )
@@ -107,6 +125,8 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v } }: P
   )
   return (
     <section className="jv jv-settings" aria-label="J.A.R.V.I.S. 设置">
+      {consent.dialog}
+      {failure && <p role="alert">{failure} 已停用皮肤。可先选性能模式，再重新启用。</p>}
       <header>
         <div>
           <small>J.A.R.V.I.S. &nbsp; / &nbsp; 01</small>
@@ -145,6 +165,10 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v } }: P
             </select>
           </label>
         </div>
+        <p>
+          窗口失焦时暂停动效。开启自适应后，空闲时降至 12 帧。双击标题可复位单块面板，位置只保存在此浏览器。
+        </p>
+        <button onClick={r.resetLayout}>复位全部面板</button>
         <button onClick={r.scan}>预览全屏扫描</button>
         <button onClick={() => r.patch({ panel: true, collapsed: false })}>展开面板</button>
       </section>
@@ -180,7 +204,13 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v } }: P
                 音源
                 <select
                   value={s.tts}
-                  onChange={(e) => r.patch({ tts: e.target.value === 'system' ? 'system' : 'bridge' })}
+                  onChange={(e) => {
+                    if (e.target.value === 'bridge')
+                      consent.ask('bridge', () => {
+                        if (r.hasBridge()) r.patch({ tts: 'bridge' })
+                      })
+                    else r.patch({ tts: 'system' })
+                  }}
                 >
                   <option value="system">系统优选</option>
                   <option value="bridge" disabled={!r.hasBridge()}>
@@ -188,6 +218,9 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v } }: P
                   </option>
                 </select>
               </label>
+              {slide('wakeSensitivity')}
+              {toggle('noiseSuppression', '麦克风降噪')}
+              {toggle('bargeIn', '说话打断朗读')}
               {slide('rate')}
               {slide('volume')}
               {toggle('autoRead', '自动读出完成的回复')}
@@ -211,16 +244,20 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v } }: P
               </label>
             )}
             <p>
-              普通语音默认先核对再发送。自动发送可触发 DSH
-              工具操作。唤醒只在前台按次启动，失焦或切换会话即停止。
+              灵敏度越高，触发唤醒所需置信度越低。降噪取决于浏览器。打断仅在播报中检测音量，不自动听写。普通语音默认先核对再发送。自动发送可触发
+              DSH 工具操作。唤醒只在前台按次启动，失焦或切换会话即停止。
             </p>
             <button onClick={() => r.voice.preview()}>试听</button>
             <button onClick={r.voice.stop}>停止</button>
-            <button onClick={() => void r.voice.installLanguage()}>准备本地语言包（可能联网）</button>
+            <button onClick={() => consent.ask('install', () => void r.voice.installLanguage())}>
+              准备本地语言包（可能联网）
+            </button>
             <p role="status">{v.message}</p>
             <div className="jv-risk">
               <b>云端权限 · 仅本次</b>
-              <p>允许在本地能力不可用时，浏览器服务商处理录音或朗读文本。两个开关独立，唤醒始终限本地。</p>
+              <p>
+                默认只使用本地语音。授权后浏览器可能传出音频或文本。两个开关独立，唤醒始终限本地。刷新后授权失效。
+              </p>
               <div className="jv-grid">
                 {toggle('cloudAsr', '允许云端识别')}
                 {toggle('cloudTts', '允许云端播报', s.tts === 'bridge')}
@@ -236,9 +273,48 @@ export function SettingsPage({ runtime: r, state: { settings: s, voice: v } }: P
           {hotkey('hudKey', '切换背景')}
           {hotkey('speakKey', '语音输入 / 停止')}
         </div>
+        <details>
+          <summary>本机配置备份与恢复</summary>
+          <p>
+            可把下方偏好 JSON 保存到
+            private/preferences.local.json。恢复时仅粘贴普通偏好。不要填写密钥、路径或音色。权限不会导出或导入。
+          </p>
+          <textarea
+            aria-label="本机偏好 JSON"
+            rows={4}
+            maxLength={8192}
+            spellCheck={false}
+            autoComplete="off"
+            value={configuration}
+            onChange={(e) => setConfiguration(e.currentTarget.value)}
+          />
+          <button onClick={() => setConfiguration(encode(s))}>显示当前配置</button>
+          <button
+            onClick={() => {
+              try {
+                const obj = JSON.parse(configuration)
+                if (
+                  !obj ||
+                  typeof obj !== 'object' ||
+                  Array.isArray(obj) ||
+                  !Object.keys(JSON.parse(encode(s))).some((k) => Object.hasOwn(obj, k))
+                )
+                  throw Error()
+                r.patch(restore(configuration))
+                setConfiguration('')
+                setHint('已导入本机偏好，语音授权已关闭。')
+              } catch {
+                setHint('配置格式无效，未进行更改。')
+              }
+            }}
+          >
+            应用并关闭语音
+          </button>
+        </details>
         <p role="status">{hint}</p>
         <button
           onClick={() => {
+            setConfiguration('')
             r.reset()
             setHint('已清除本地偏好并关闭语音。')
           }}

@@ -1,9 +1,11 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { VoiceController, idleVoice } from './index'
+import { InterruptionGate } from './microphone'
 import {
   afterWakeWord,
   chooseVoice,
+  confidentWake,
   phrases,
   prepareRecognition,
   skinCommand,
@@ -32,14 +34,16 @@ class FakeASR implements Recognition {
   onerror: Recognition['onerror'] = null
   onend: Recognition['onend'] = null
   aborted = false
-  start() {
+  track?: MediaStreamTrack
+  start(track: MediaStreamTrack) {
+    this.track = track
     FakeASR.last = this
   }
   abort() {
     this.aborted = true
   }
-  say(transcript: string, isFinal = true) {
-    const results = [{ isFinal, 0: { transcript } }] as unknown as SpeechRecognitionResultList
+  say(transcript: string, isFinal = true, confidence = 0.99) {
+    const results = [{ isFinal, 0: { transcript, confidence } }] as unknown as SpeechRecognitionResultList
     this.onresult?.({ resultIndex: 0, results })
   }
 }
@@ -95,20 +99,56 @@ test('wake matching is anchored and only complete UI commands are consumed', () 
 })
 
 class FakeAudio {
-  state = 'suspended'
+  static amplitude = 0
+  static chirps = 0
+  static closed = 0
+  state = 'running'
+  currentTime = 0
   async resume() {}
-  async close() {}
+  async close() {
+    FakeAudio.closed++
+  }
   createMediaStreamSource() {
-    return { connect() {} }
+    return { connect() {}, disconnect() {} }
   }
   createAnalyser() {
-    return { fftSize: 0 }
+    return {
+      fftSize: 0,
+      disconnect() {},
+      getByteTimeDomainData(out: Uint8Array) {
+        out.fill(128 + FakeAudio.amplitude)
+      },
+    }
+  }
+  createOscillator() {
+    return {
+      frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+      connect(node: AudioNode) {
+        return node
+      },
+      disconnect() {},
+      start() {
+        FakeAudio.chirps++
+      },
+      stop() {},
+    }
+  }
+  createGain() {
+    return {
+      connect() {},
+      disconnect() {},
+      gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
+    }
   }
 }
 
 function scope(t: TestContext, overrides: Partial<Settings> = {}) {
   const settings = { ...defaults, voice: true, ...overrides }
   const sent: string[] = []
+  const fallbacks: string[] = []
+  const lines: SpeechSynthesisUtterance[] = []
+  const requests: MediaStreamConstraints[] = []
+  FakeAudio.amplitude = FakeAudio.chirps = FakeAudio.closed = 0
   const flags = { stopped: false, scans: 0, requests: 0, spoken: 0, cancelled: 0 }
   const state = { current: idleVoice }
   const track = {
@@ -121,7 +161,8 @@ function scope(t: TestContext, overrides: Partial<Settings> = {}) {
   const doc = Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true })
   const synth = Object.assign(new EventTarget(), {
     getVoices: () => [{ lang: 'zh-CN', name: 'Local', localService: true }],
-    speak: () => {
+    speak: (line: SpeechSynthesisUtterance) => {
+      lines.push(line)
       flags.spoken++
     },
     cancel: () => {
@@ -135,7 +176,8 @@ function scope(t: TestContext, overrides: Partial<Settings> = {}) {
     SpeechSynthesisUtterance: class {},
   })
   const mediaDevices = {
-    getUserMedia: async () => {
+    getUserMedia: async (constraints: MediaStreamConstraints) => {
+      requests.push(constraints)
       flags.requests++
       return stream
     },
@@ -158,6 +200,7 @@ function scope(t: TestContext, overrides: Partial<Settings> = {}) {
   }
   const controller = new VoiceController({
     settings: () => settings,
+    fallback: (message) => fallbacks.push(message),
     send: (text) => {
       sent.push(text)
       return true
@@ -168,7 +211,20 @@ function scope(t: TestContext, overrides: Partial<Settings> = {}) {
       state.current = next
     },
   })
-  return { controller, settings, sent, flags, state, win, doc, mediaDevices, stream }
+  return {
+    controller,
+    settings,
+    sent,
+    flags,
+    state,
+    win,
+    doc,
+    mediaDevices,
+    stream,
+    fallbacks,
+    lines,
+    requests,
+  }
 }
 
 test('wake ignores non-keywords and interim text, then releases audio before confirmation', async (t) => {
@@ -330,4 +386,207 @@ test('a manually selected cloud voice never overrides the local-only gate', (t) 
   controller.preview()
   assert.equal(flags.spoken, 0)
   assert.equal(state.current.phase, 'error')
+})
+
+test('wake threshold is bounded and rejects absent or invalid confidence', async (t) => {
+  assert.equal(confidentWake(0.35, 1), true)
+  assert.equal(confidentWake(0.34, 1), false)
+  assert.equal(confidentWake(0.94, 0), false)
+  assert.equal(confidentWake(0.95, 0), true)
+  for (const invalid of [0, -1, NaN, 1.01, Infinity, undefined])
+    assert.equal(confidentWake(invalid, 1), false)
+  const { controller, state, flags } = scope(t, { wakeSensitivity: 0.5, sound: false })
+  await controller.start(true)
+  FakeASR.last.say('Jarvis', true, 0.64)
+  assert.equal(state.current.phase, 'wake')
+  assert.equal(flags.scans, 0)
+  FakeASR.last.say('Jarvis', true, 0.65)
+  assert.equal(state.current.phase, 'listening')
+  assert.equal(flags.scans, 1)
+  assert.equal(FakeAudio.chirps, 0)
+})
+
+test('a microphone denial triggers fallback without trying the cloud', async (t) => {
+  const { controller, mediaDevices, fallbacks, state, flags } = scope(t, { cloudAsr: true })
+  mediaDevices.getUserMedia = async () => {
+    throw new DOMException('denied', 'NotAllowedError')
+  }
+  await controller.start(true)
+  assert.equal(fallbacks.length, 1)
+  assert.equal(state.current.phase, 'error')
+  assert.equal(FakeAudio.closed, 1)
+  assert.equal(flags.spoken, 0)
+})
+
+test('the recognizer receives only the plugin track and a denied service stops all tracks', async (t) => {
+  const { controller, requests, stream, flags, fallbacks } = scope(t, { noiseSuppression: true })
+  await controller.start()
+  assert.equal(FakeASR.last.track, stream.getAudioTracks()[0])
+  assert.deepEqual(requests, [
+    { audio: { echoCancellation: true, autoGainControl: false, noiseSuppression: true }, video: false },
+  ])
+  FakeASR.last.onerror?.({ error: 'not-allowed' })
+  assert.equal(fallbacks.length, 1)
+  assert.equal(flags.stopped, true)
+  assert.equal(FakeASR.last.aborted, true)
+})
+
+test('an unsupported audio track never triggers a zero-argument recognition retry', async (t) => {
+  const { controller, win, flags, state } = scope(t, { cloudAsr: true })
+  let attempts = 0
+  win.SpeechRecognition = class extends FakeASR {
+    start(track: MediaStreamTrack) {
+      assert.ok(track)
+      attempts++
+      throw new DOMException('invalid input', 'InvalidStateError')
+    }
+  }
+  await controller.start()
+  assert.equal(attempts, 1)
+  assert.equal(flags.stopped, true)
+  assert.equal(state.current.phase, 'error')
+})
+
+test('scan cues have a bounded lifetime, honor sound and never request a microphone', (t) => {
+  const { controller, flags, settings } = scope(t, { sound: false, voice: false })
+  controller.scanTone()
+  assert.equal(FakeAudio.chirps, 0)
+  settings.sound = true
+  controller.sync()
+  controller.scanTone()
+  controller.scanTone()
+  assert.equal(FakeAudio.chirps, 1)
+  controller.dispose()
+  assert.equal(FakeAudio.closed, 1)
+  assert.equal(flags.requests, 0)
+})
+
+test('RMS gate rejects impulses, silence and non-finite data', () => {
+  const gate = new InterruptionGate()
+  for (const rms of [0.9, 0.1, NaN, 0, 0.01, 0.4, 0.5, 0.6, 0.5]) assert.equal(gate.push(rms), false)
+  assert.equal(gate.push(0.2), true)
+})
+
+function beginLine(line: SpeechSynthesisUtterance) {
+  line.onstart?.({} as SpeechSynthesisEvent)
+}
+
+test('playback without interruption permission never requests a microphone', (t) => {
+  const { controller, flags, lines } = scope(t, { bargeIn: false })
+  controller.preview()
+  beginLine(lines[0])
+  assert.equal(flags.requests, 0)
+  controller.stop()
+})
+
+test('local RMS interrupts playback and stops its track without sending a transcript', async (t) => {
+  const { controller, lines, flags, state, sent } = scope(t, { bargeIn: true, cloudAsr: true })
+  controller.preview()
+  assert.equal(flags.requests, 0)
+  beginLine(lines[0])
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(state.current.wave, 'simulated')
+  assert.equal(flags.requests, 1)
+  FakeAudio.amplitude = 48
+  for (let i = 0; i < 20 && !flags.stopped; i++) await new Promise((resolve) => setTimeout(resolve, 35))
+  assert.equal(flags.stopped, true)
+  assert.equal(FakeAudio.closed, 1)
+  assert.equal(flags.cancelled, 1)
+  assert.equal(state.current.phase, 'idle')
+  assert.deepEqual(sent, [])
+})
+
+test('a playback monitor releases on blur or disposal and cannot re-arm', async (t) => {
+  const { controller, win, flags, lines } = scope(t, { bargeIn: true })
+  controller.preview()
+  beginLine(lines[0])
+  await new Promise((resolve) => setImmediate(resolve))
+  win.dispatchEvent(new Event('blur'))
+  assert.equal(flags.stopped, true)
+  assert.equal(FakeAudio.closed, 1)
+  beginLine(lines[0])
+  controller.dispose()
+  assert.equal(flags.requests, 1)
+  assert.equal(flags.cancelled, 1)
+})
+
+test('end of playback cannot leave a pending interruption permission grant live', async (t) => {
+  const { controller, settings, mediaDevices, stream, flags, lines, state } = scope(t, { bargeIn: true })
+  let grant!: () => void
+  const waiting = new Promise<void>((resolve) => {
+    grant = resolve
+  })
+  mediaDevices.getUserMedia = async () => {
+    await waiting
+    return stream
+  }
+  controller.preview()
+  beginLine(lines[0])
+  lines[0].onend?.({} as SpeechSynthesisEvent)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(state.current.phase, 'idle')
+  grant()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(flags.stopped, true)
+  assert.equal(settings.bargeIn, true)
+  assert.equal(flags.cancelled, 0)
+})
+
+test('interruption permission denial also calls the host fallback', async (t) => {
+  const { controller, mediaDevices, fallbacks, lines, flags } = scope(t, { bargeIn: true })
+  mediaDevices.getUserMedia = async () => {
+    throw new DOMException('denied', 'NotAllowedError')
+  }
+  controller.preview()
+  beginLine(lines[0])
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(fallbacks.length, 1)
+  assert.equal(flags.cancelled, 1)
+})
+
+test('collapsed controls cannot trigger a background interruption microphone', (t) => {
+  const { controller, lines, flags } = scope(t, { bargeIn: true, collapsed: true })
+  controller.preview()
+  beginLine(lines[0])
+  assert.equal(flags.requests, 0)
+})
+
+test('pausing a monitored utterance stops its microphone without a second prompt', async (t) => {
+  const { controller, lines, flags, state } = scope(t, { bargeIn: true })
+  controller.preview()
+  beginLine(lines[0])
+  await new Promise((resolve) => setImmediate(resolve))
+  lines[0].onpause?.({} as SpeechSynthesisEvent)
+  assert.equal(flags.stopped, true)
+  assert.equal(flags.requests, 1)
+  assert.equal(state.current.phase, 'idle')
+})
+
+test('only a local microphone is sampled for a live waveform and stale samples clear on stop', async (t) => {
+  const { controller, state } = scope(t, { bargeIn: false })
+  FakeAudio.amplitude = 10
+  const out = new Uint8Array(16)
+  await controller.start()
+  assert.equal(state.current.wave, 'live')
+  controller.samples(out)
+  assert.ok(out.every((byte) => byte === 138))
+  controller.stop()
+  controller.samples(out)
+  assert.ok(out.every((byte) => byte === 128))
+  controller.preview()
+  assert.equal(state.current.wave, 'simulated')
+  controller.samples(out)
+  assert.ok(out.some((byte) => byte !== 138))
+})
+
+test('disabling interruption or voice stops an active monitor', async (t) => {
+  const { controller, settings, lines, flags, state } = scope(t, { bargeIn: true })
+  controller.preview()
+  beginLine(lines[0])
+  await new Promise((resolve) => setImmediate(resolve))
+  settings.bargeIn = false
+  controller.sync()
+  assert.equal(flags.stopped, true)
+  assert.equal(state.current.phase, 'idle')
+  assert.equal(flags.cancelled, 1)
 })

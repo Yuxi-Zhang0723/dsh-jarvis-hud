@@ -227,6 +227,7 @@ export function createSession(ctx: SessionContext, hooks: Hooks) {
     try {
       if (!open(c) || hooks.blocked?.(c.id)) return false
       pending = request
+      // Network boundary: only the explicit send flow reaches DSH. DSH controls the model and any tools.
       const result = await c.binding.session.prompt([{ type: 'text', text }], 'queue', request.signal)
       return !request.signal.aborted && result.ok && result.value?.accepted === true
     } catch {

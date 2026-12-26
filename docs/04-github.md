@@ -1,57 +1,60 @@
-# 第四步 · 在个人 GitHub 上发布
+# 公开仓库的维护和发布
 
-仓库建议命名为 `dsh-jarvis-hud`。首次使用私有仓库，避免公开个人资料或未经确认的许可。默认设置 `private: true` 用来阻止意外发布到 npm，GitHub 仓库的可见性需要单独设置。
+项目仓库为 [dsh-jarvis-hud](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud)。从 v1.1.0 起，原创部分以 MIT 许可发布。公开范围为工程文件、提交历史、文档、许可证和核验过的发行包。package.json 中的 private 只用于防止误发到 npm。
 
-## 从源码 ZIP 开始
+## 在已有仓库上迭代
 
-在解压得到的 `dsh-jarvis-hud` 目录中打开终端。若使用现成的 Git 历史，可跳过这里的初始化、暂存和提交。构建需要 Node.js 及 npm，首次下载开发依赖会访问 npm 注册表。
+```bash
+git clone https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud.git
+cd dsh-jarvis-hud
+git switch -c improve-hud
+npm ci --ignore-scripts
+npm run check
+npm run test:privacy
+npm run smoke
+git check-ignore -v private/voice.local.json private/preferences.local.json config/voice.private.json .env
+git status --short
+git add -u
+git diff --cached --stat
+git diff --cached --check
+git commit -m "Improve HUD and verify privacy boundaries"
+git push -u origin improve-hud
+```
+
+仅在有变更时提交。新文件请逐项核验后按确切文件名暂存，不要强制添加被忽略的配置。使用 GitHub 的隐私邮箱或经过同意的公开署名。合并前检查源码、编译产物和许可，确保用户没有把真实配置写到例子、测试、Git 地址或日志中。
+
+## 从解压源码初始化独立仓库
+
+在全新解压目录运行，保留原始 MIT 和第三方许可。新建仓库前检查自己的 Git 署名和历史。以下流程仅适用于你自己决定公开的新副本。
 
 ```bash
 git init -b main
-npm ci --ignore-scripts
-npm run check
-git check-ignore -v private/voice.local.json config/voice.private.json .env
 git add -- .gitattributes .gitignore .prettierrc.json LICENSE README.md THIRD_PARTY.md \
   package.json package-lock.json tsconfig.json cordis.patch.yml icon.svg \
   config/voice.example.json locale src tests scripts lib docs
-git status --short
 git diff --cached --stat
 git diff --cached --check
-git commit -m "Build local-first JARVIS HUD for DeepSeek Harness"
-```
-
-检查暂存区，只应有项目文件和空模板。不要使用强制添加。若 Git 提示缺少提交者身份，可在当前项目用 `git config user.name` 和 `git config user.email` 配置自己的署名及 GitHub 隐私邮箱。保留已构建的 lib 两个入口，便于从 Git 地址直接安装。若只修改文档也应避免把本地模型、日志、录音和配置混入提交。
-
-## 创建个人仓库并推送
-
-先用 GitHub CLI 登录个人账户。不要把个人令牌放入命令、地址、配置样例或聊天。以下是 macOS / Linux shell 写法。
-
-```bash
+git commit -m "Initialize Cordis HUD"
 gh auth login --hostname github.com --web
-gh auth status
-gh api user --jq .login
 gh auth setup-git
-gh repo create dsh-jarvis-hud --private --source=. --remote=origin --push
-gh repo view --json nameWithOwner,url,visibility
-git status -sb
-git ls-remote origin refs/heads/main
-git rev-parse HEAD
+gh repo create my-dsh-hud --public --source=. --remote=origin --push
 ```
 
-最后两条命令输出的提交 ID 应一致。新仓库若已在网页创建为空仓库，可改用下面的命令，只执行一套推送流程。
+## 版本发布
 
-```bash
-owner="$(gh api user --jq .login)"
-git remote add origin "https://github.com/${owner}/dsh-jarvis-hud.git"
-git push -u origin main
-```
-
-若已有 origin，先检查 `git remote -v`。如果目标已有历史，先获取并核对，切勿强制推送覆盖。需要可下载发行版时，在确认代码推送成功后运行以下可选命令。
+锁定版本号并同步 package.json、package-lock.json、README 直链和文档。在干净的主分支完成构建测试，核对 git 状态、包内文件和校验值。以下为新版本的示例，不要替换或重发已有标签。
 
 ```bash
 npm run pack:plugin
-gh release create v1.0.0 dsh-jarvis-hud-1.0.0.tgz --target main \
-  --title "J.A.R.V.I.S. HUD 1.0.0" --notes "DSH Cordis skin with optional voice controls."
+version="$(node -p 'require("./package.json").version')"
+asset="dsh-jarvis-hud-${version}.tgz"
+tar -tzf "$asset"
+shasum -a 256 "$asset"
+git status -sb
+git ls-remote origin refs/heads/main
+git rev-parse HEAD
+gh release create "v${version}" "$asset" --target "$(git rev-parse HEAD)" \
+  --title "J.A.R.V.I.S. HUD ${version}" --generate-notes
 ```
 
-私有发行包也只应包含已审核内容。公开仓库或发行版前，请另行确定源码授权、品牌展示和第三方许可，并复查全部历史。
+仅在本地 HEAD 与目标远端提交一致时发布。GitHub Release 会显示下载文件的摘要。在独立测试环境中用固定版本 .tgz URL 检查安装、启用、恢复原生和卸载。个人配置使用 private 目录。若意外提交敏感值，应先撤销相关密钥并控制暴露范围，单纯更新 .gitignore 不能移除历史。

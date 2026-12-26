@@ -26,3 +26,20 @@ config/*
 *.ogg
 *.webm
 *.flac
+# User-only preferences, local synth bridge, caches and recordings
+*.local
+*.private
+*.local.json
+*.config.local
+preferences.json
+**/.dsh/
+**/models/
+**/voices/
+**/recordings/
+*.m4a
+*.aac
+*.opus
+*.ckpt
+*.gguf
+*.tflite
+*.har

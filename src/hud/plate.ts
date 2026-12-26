@@ -13,7 +13,6 @@ export interface View {
   side: number
   cx: number
   cy: number
-  dpr: number
 }
 
 function stroke(ctx: Surface, pts: Trace, colour: string, width = 1) {
@@ -148,7 +147,7 @@ function corona(ctx: Surface, side: number, intensity: number) {
   ctx.restore()
 }
 
-function gauge(ctx: Surface, side: number, fallback: boolean) {
+function gauge(ctx: Surface, side: number) {
   ctx.save()
   ctx.scale(side / 500, side / 500)
   const arc = (r: number, colour: string, width = 1, a = 0, l = tau) => {
@@ -208,46 +207,10 @@ function gauge(ctx: Surface, side: number, fallback: boolean) {
       ctx.rotate(tau / 16)
     }
   }
-  if (fallback) {
-    // Retain a quiet two-dimensional instrument if WebGL2 is unavailable.
-    for (const r of [43, 59, 67, 95, 103, 145, 158, 164, 180, 191]) arc(r, '#00dfff89', 1)
-    for (let i = 0; i < 12; i++) {
-      ctx.rotate(tau / 12)
-      arc(108, '#97faffb3', 2, 0.07, 0.38)
-      arc(142, '#0ae2ffbf', 4, 0.07, 0.38)
-      arc(177, '#31bfffaa', 2, 0.07, 0.38)
-      arc(129, i % 3 ? '#1eb6ce99' : '#ff9522cc', 3, -0.034, 0.068)
-      arc(62, '#80ffffbf', 2.5, 0, 0.48)
-      for (let j = 0; j < 13; j++) {
-        const a = 0.07 + j * 0.031
-        const x = Math.cos(a)
-        const y = Math.sin(a)
-        stroke(
-          ctx,
-          [
-            [111 * x, 111 * y],
-            [139 * x, 139 * y],
-          ],
-          '#25e1ff84',
-          1.4,
-        )
-        stroke(
-          ctx,
-          [
-            [74 * x, 74 * y],
-            [89 * x, 89 * y],
-          ],
-          '#19b5e7a0',
-        )
-      }
-    }
-    arc(40, '#72fdffb3', 2)
-    arc(32, '#d7ffffb3', 1.2)
-  }
   ctx.restore()
 }
 
-export function drawPlate(ctx: Surface, view: View, settings: Settings, fallback: boolean) {
+export function drawPlate(ctx: Surface, view: View, settings: Settings) {
   const { w, h, side } = view
   const liveCore = settings.effects && settings.reactor
   const intensity = settings.effects && settings.glow ? settings.intensity : 0
@@ -266,7 +229,7 @@ export function drawPlate(ctx: Surface, view: View, settings: Settings, fallback
     }
   }
   const traces = settings.grid ? drawGrid(ctx, view) : []
-  if (liveCore) gauge(ctx, side, fallback)
+  if (liveCore) gauge(ctx, side)
   if (settings.effects && settings.scanlines) {
     ctx.fillStyle = '#4aaee409'
     for (let y = -view.cy; y < h - view.cy; y += 4) ctx.fillRect(-view.cx, y, w, 1)
@@ -337,7 +300,7 @@ export function drawMotion(
   ctx.globalAlpha = 1
   ctx.restore()
   // A compact, wholly synthetic signal strip. Omit it in tight or active reading layouts.
-  if (settings.telemetry && settings.reactor && view.cy < h * 0.45 && w - view.cx > view.side * 0.55 + 254) {
+  if (settings.simulatedMeters && settings.reactor && view.cy < h * 0.45 && w - view.cx > view.side * 0.55 + 254) {
     const x = Math.round(2 * view.cx - w + 40),
       y = Math.round(view.cy - 45)
     ctx.save()

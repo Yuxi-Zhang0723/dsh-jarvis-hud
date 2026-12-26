@@ -21,6 +21,13 @@ export interface Settings {
   opacity: number
   speed: number
   fps: 30 | 60
+  adaptive: boolean
+  diagnostics: boolean
+  instrumentsFolded: boolean
+  sound: boolean
+  wakeSensitivity: number
+  noiseSuppression: boolean
+  bargeIn: boolean
   voice: boolean
   cloudAsr: boolean
   cloudTts: boolean
@@ -31,7 +38,7 @@ export interface Settings {
   volume: number
   tts: 'system' | 'bridge'
   systemVoice: string
-  telemetry: boolean
+  simulatedMeters: boolean
   spin: number
   drift: number
   flow: number
@@ -43,6 +50,7 @@ export interface Settings {
 export const permissionsOff = {
   systemVoice: '',
   voice: false,
+  bargeIn: false,
   cloudAsr: false,
   cloudTts: false,
   autoSend: false,
@@ -60,7 +68,7 @@ export const cinema = {
   click: true,
   replyScan: true,
   stream: true,
-  telemetry: true,
+  simulatedMeters: true,
   spin: 1,
   drift: 1,
   flow: 1,
@@ -93,6 +101,12 @@ export const defaults: Settings = {
   enabled: true,
   hud: true,
   panel: true,
+  adaptive: true,
+  diagnostics: false,
+  instrumentsFolded: false,
+  sound: true,
+  wakeSensitivity: 0.5,
+  noiseSuppression: true,
   collapsed: false,
   language: 'zh-CN',
   rate: 0.95,
@@ -102,6 +116,7 @@ export const defaults: Settings = {
   speakKey: 'Alt+Shift+J',
 }
 export const bounds = {
+  wakeSensitivity: [0, 1, 0.01],
   spin: [0, 2, 0.05],
   drift: [0, 2, 0.05],
   flow: [0, 2, 0.05],
@@ -119,6 +134,12 @@ export const preferenceKey = 'dsh.jarvis.visual.v1'
 const saved = [
   'enabled',
   'hud',
+  'adaptive',
+  'diagnostics',
+  'instrumentsFolded',
+  'sound',
+  'wakeSensitivity',
+  'noiseSuppression',
   'panel',
   'collapsed',
   'effects',
@@ -138,7 +159,7 @@ const saved = [
   'opacity',
   'speed',
   'fps',
-  'telemetry',
+  'simulatedMeters',
   'spin',
   'drift',
   'flow',
@@ -171,6 +192,9 @@ export function restore(value?: string | null): Settings {
   try {
     const parsed: Record<string, unknown> = JSON.parse(value ?? '{}')
     if (!parsed || typeof parsed !== 'object') return s
+    // v1 called the purely decorative gauge "telemetry". No metrics have ever been sent.
+    if (!Object.hasOwn(parsed, 'simulatedMeters') && typeof parsed.telemetry === 'boolean')
+      parsed.simulatedMeters = parsed.telemetry
     for (const k of saved) {
       const v = parsed[k]
       if (typeof v === 'boolean' && typeof s[k] === 'boolean') Object.assign(s, { [k]: v })

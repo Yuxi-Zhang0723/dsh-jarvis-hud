@@ -1,6 +1,8 @@
 import { createSession, type SessionContext, type SessionStatus } from './session'
 import { VoiceController, idleVoice, type VoiceOptions, type VoiceState } from './voice'
 import { defaults, encode, permissionsOff, preferenceKey, restore, shortcut, type Settings } from './settings'
+import { modalVisible } from './layout'
+import { saveLayout } from './placement'
 import { themeLayer, type Theme } from './theme'
 
 export interface Services extends SessionContext {
@@ -17,6 +19,8 @@ interface Snapshot {
   status: SessionStatus
   scan: number
   quick: boolean
+  layoutRevision: number
+  failure: string
 }
 export function createRuntime(ctx: Services) {
   let s: Settings
@@ -25,7 +29,15 @@ export function createRuntime(ctx: Services) {
   } catch {
     s = { ...defaults }
   }
-  let state: Snapshot = { settings: s, voice: idleVoice, status: 'offline', scan: 0, quick: false }
+  let state: Snapshot = {
+    settings: s,
+    voice: idleVoice,
+    status: 'offline',
+    scan: 0,
+    quick: false,
+    layoutRevision: 0,
+    failure: '',
+  }
   let disposed = false
   const listeners = new Set<() => void>()
   function publish(delta: Partial<Snapshot>) {
@@ -34,16 +46,22 @@ export function createRuntime(ctx: Services) {
     for (const f of listeners) f()
   }
   function scan() {
-    if (s.enabled && s.hud && s.effects && s.motion) publish({ scan: state.scan + 1 })
+    if (s.enabled && s.hud && s.effects && s.motion && !document.hidden && document.hasFocus()) {
+      publish({ scan: state.scan + 1 })
+      if (s.sound) voice.scanTone()
+    }
   }
   const layer = themeLayer(ctx.theme)
   const voice: VoiceController = new VoiceController({
     settings: () => s,
     patch,
     scan,
-    send: (text) => session.send(text),
+    // DSH may connect to an online model. Only after consent for this text or for auto-send.
+    send: (text) => s.enabled && s.voice && !s.collapsed && s.panel && session.send(text),
+    fallback,
     update: (v) => publish({ voice: v }),
     bridge: async (text, options) => {
+      // A separate user-selected provider receives this text. Its networking is outside our control.
       const local = ctx.get('jarvisLocalVoice')
       if (!local) throw Error('Local voice bridge unavailable')
       return local.synthesize(text, options)
@@ -54,11 +72,38 @@ export function createRuntime(ctx: Services) {
     scan: () => {
       if (s.replyScan) scan()
     },
-    canRead: () => s.enabled && s.voice && s.autoRead && !document.hidden && document.hasFocus(),
+    canRead: () =>
+      s.enabled &&
+      s.voice &&
+      s.panel &&
+      !s.collapsed &&
+      s.autoRead &&
+      !document.hidden &&
+      document.hasFocus() &&
+      !modalVisible() &&
+      !!document.querySelector('[data-jv-panel=console]:not([inert])'),
     read: (text) => voice.reply(text),
     onSwitch: voice.stop,
     blocked: (id) => ctx.get('conversation')?.blocks.storeFor(id).getSnapshot() !== undefined,
   })
+  function fallback(message: string) {
+    if (disposed || !s.enabled) return
+    // Keep only the native settings entry so the user can choose how to retry.
+    s = { ...s, ...permissionsOff, enabled: false, tts: 'system' }
+    clearPulses()
+    voice.sync()
+    layer.dispose()
+    try {
+      localStorage.setItem(preferenceKey, encode(s))
+    } catch {
+      /* blocked storage */
+    }
+    publish({ settings: s, quick: false, failure: message })
+  }
+  function resetLayout() {
+    saveLayout({})
+    publish({ layoutRevision: state.layoutRevision + 1 })
+  }
   function patch(delta: Partial<Settings>) {
     if (disposed) return
     if (delta.language !== undefined || delta.cloudTts !== undefined || delta.tts !== undefined)
@@ -66,22 +111,38 @@ export function createRuntime(ctx: Services) {
     s = { ...s, ...delta }
     if (!s.voice || !s.enabled) s = { ...s, ...permissionsOff, tts: 'system' }
     if (s.voice && !s.panel) {
-      if (delta.panel === false) Object.assign(s, permissionsOff)
+      if (delta.panel === false) Object.assign(s, permissionsOff, { tts: 'system' })
       else s.panel = true
     }
     if (!s.panel || s.collapsed) voice.stop()
+    if (s.tts === 'bridge') s.cloudTts = false
     if (!s.enabled || !s.effects || !s.hud || !s.motion || !s.click) clearPulses()
     voice.sync()
-    layer.update(s)
+    try {
+      layer.update(s)
+    } catch {
+      fallback('主题接口异常，已恢复原生界面。')
+      return
+    }
     try {
       localStorage.setItem(preferenceKey, encode(s))
     } catch {
       /* memory only */
     }
-    publish({ settings: s, quick: state.quick && s.enabled && s.panel && !s.collapsed })
+    publish({
+      settings: s,
+      failure: s.enabled ? '' : state.failure,
+      quick: state.quick && s.enabled && s.panel && !s.collapsed,
+    })
   }
   function start(wake = false) {
-    if (!s.enabled || !s.voice) return
+    if (
+      !s.enabled ||
+      !s.voice ||
+      modalVisible() ||
+      !document.querySelector('[data-jv-panel=console]:not([inert])')
+    )
+      return
     if (s.collapsed || !s.panel) patch({ panel: true, collapsed: false })
     void voice.start(wake)
   }
@@ -95,6 +156,7 @@ export function createRuntime(ctx: Services) {
     )
       return
     const key = shortcut(e)
+    if (!key || (key !== s.hudKey && key !== s.speakKey) || modalVisible()) return
     if (key === s.hudKey) {
       e.preventDefault()
       patch({ hud: !s.hud })
@@ -109,6 +171,8 @@ export function createRuntime(ctx: Services) {
   function pulse(e: PointerEvent) {
     if (
       !s.enabled ||
+      document.hidden ||
+      !document.hasFocus() ||
       !s.hud ||
       !s.effects ||
       !s.motion ||
@@ -151,6 +215,7 @@ export function createRuntime(ctx: Services) {
   function dispose() {
     if (disposed) return
     disposed = true
+    window.removeEventListener('blur', clearPulses)
     window.removeEventListener('keydown', onKey)
     window.removeEventListener('pointerdown', pulse)
     clearPulses()
@@ -161,6 +226,7 @@ export function createRuntime(ctx: Services) {
   }
   try {
     layer.update(s)
+    window.addEventListener('blur', clearPulses)
     window.addEventListener('keydown', onKey)
     window.addEventListener('pointerdown', pulse, { passive: true })
   } catch (e) {
@@ -176,6 +242,8 @@ export function createRuntime(ctx: Services) {
       }
     },
     patch,
+    fallback,
+    resetLayout,
     voice,
     session,
     start,
@@ -198,6 +266,7 @@ export function createRuntime(ctx: Services) {
     },
     reset() {
       voice.stop()
+      resetLayout()
       patch({ ...defaults })
       try {
         localStorage.removeItem(preferenceKey)
