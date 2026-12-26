@@ -1,15 +1,7 @@
 import { type SessionStatus } from './session'
 import { VoiceController, idleVoice, type VoiceAction, type VoiceState } from './voice'
-import {
-  defaults,
-  encode,
-  permissionsOff,
-  preferenceKey,
-  restore,
-  shortcut,
-  keyNames,
-  type Settings,
-} from './settings'
+import { encode, permissionsOff, preferenceKey, restore, shortcut, keyNames, type Settings } from './settings'
+import { composing, detectDesktop, editablePath, hostClaims, activeProfile, problem } from './keyboard'
 import { modalVisible } from './layout'
 import { saveLayout } from './placement'
 import type { Platform } from './platform'
@@ -36,11 +28,23 @@ interface Snapshot {
 }
 export function createRuntime(platform: Platform) {
   const { web, scope, storage, layer } = platform
+  // DSH reports the local keyboard platform. A remote WebUI server's OS is irrelevant.
+  const hostKeys = () => {
+    try {
+      return platform.shortcuts?.()
+    } catch {
+      return undefined
+    }
+  }
+  const device = detectDesktop(
+    hostKeys()?.platform || (!web ? document.documentElement.dataset.platform : undefined),
+  )
+  const claimed = (key: string) => hostClaims(hostKeys(), key)
   let s: Settings
   try {
-    s = restore(storage.getItem(preferenceKey))
+    s = restore(storage.getItem(preferenceKey), device)
   } catch {
-    s = { ...defaults }
+    s = restore(null, device)
   }
   let state: Snapshot = {
     settings: s,
@@ -191,7 +195,20 @@ export function createRuntime(platform: Platform) {
   function hidden() {
     if (document.hidden) lostFocus()
   }
+  let ime = false,
+    deadKey = false,
+    altRight = false
+  function beganComposition() {
+    ime = true
+  }
+  function endedComposition() {
+    ime = false
+  }
+  function keyUp(e: KeyboardEvent) {
+    if (e.code === 'AltRight') altRight = false
+  }
   function lostFocus() {
+    ime = deadKey = altRight = false
     clearPulses()
     stop()
   }
@@ -206,7 +223,7 @@ export function createRuntime(platform: Platform) {
     session.syncAccess(true)
     layer.dispose()
     try {
-      storage.setItem(preferenceKey, encode(s))
+      storage.setItem(preferenceKey, encode(s, device))
     } catch {
       /* blocked storage */
     }
@@ -269,7 +286,7 @@ export function createRuntime(platform: Platform) {
       return
     }
     try {
-      storage.setItem(preferenceKey, encode(s))
+      storage.setItem(preferenceKey, encode(s, device))
     } catch {
       /* memory only */
     }
@@ -304,24 +321,36 @@ export function createRuntime(platform: Platform) {
     void voice.start(wake)
   }
   function onKey(e: KeyboardEvent) {
-    if (!s.enabled || e.defaultPrevented || e.isComposing || e.repeat || !e.isTrusted) return
+    if (!s.enabled || !e.isTrusted || document.hidden || !document.hasFocus()) return
+    if (e.code === 'AltRight') altRight = true
+    const wasDead = deadKey
+    deadKey = e.key === 'Dead'
     if (
-      e.target instanceof Element &&
-      e.target.closest(
-        'input,textarea,select,[contenteditable=true],[role=textbox],[role=dialog],[data-jv-capture]',
-      )
+      e.defaultPrevented ||
+      e.repeat ||
+      ime ||
+      wasDead ||
+      composing(e) ||
+      (device === 'windows' && altRight)
     )
       return
     const key = shortcut(e)
     if (
       !key ||
       !keyNames.some((k) => s[k] === key) ||
-      modalVisible() ||
-      (web && state.quick) ||
+      editablePath(e.composedPath()) ||
+      state.quick ||
       state.pending ||
-      scope.querySelector('dialog.jv-notice[open]')
+      scope.querySelector('dialog.jv-notice[open]') ||
+      modalVisible() ||
+      problem(key, activeProfile(s.keyProfile, device), claimed)
     )
       return
+    if (key === s.optionsKey) {
+      e.preventDefault()
+      toggleQuick()
+      return
+    }
     if (key === s.muteKey) {
       e.preventDefault()
       patch({ muted: !s.muted })
@@ -355,7 +384,7 @@ export function createRuntime(platform: Platform) {
       !s.click ||
       !e.isPrimary ||
       e.button !== 0 ||
-      matchMedia('(prefers-reduced-motion: reduce)').matches ||
+      matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)').matches ||
       pulses.size >= 5
     )
       return
@@ -394,6 +423,10 @@ export function createRuntime(platform: Platform) {
     window.removeEventListener('blur', lostFocus)
     document.removeEventListener('visibilitychange', hidden)
     window.removeEventListener('keydown', onKey)
+    window.removeEventListener('keyup', keyUp, true)
+    window.removeEventListener('compositionstart', beganComposition, true)
+    window.removeEventListener('compositionend', endedComposition, true)
+    window.removeEventListener('pagehide', lostFocus)
     window.removeEventListener('pointerdown', pulse)
     clearPulses()
     listeners.clear()
@@ -416,12 +449,24 @@ export function createRuntime(platform: Platform) {
     window.addEventListener('blur', lostFocus)
     document.addEventListener('visibilitychange', hidden)
     window.addEventListener('keydown', onKey)
+    window.addEventListener('keyup', keyUp, true)
+    window.addEventListener('compositionstart', beganComposition, true)
+    window.addEventListener('compositionend', endedComposition, true)
+    window.addEventListener('pagehide', lostFocus)
     window.addEventListener('pointerdown', pulse, { passive: true })
   } catch (e) {
     dispose()
     throw e
   }
+  function toggleQuick() {
+    stop()
+    if (platform.openSettings?.()) return
+    if (!web && (!s.panel || s.collapsed)) patch({ panel: true, collapsed: false })
+    publish({ quick: !state.quick })
+  }
   return {
+    device,
+    claimed,
     snapshot: () => state,
     subscribe(f: () => void) {
       listeners.add(f)
@@ -452,18 +497,14 @@ export function createRuntime(platform: Platform) {
     storage,
     resolveCommand,
     stop,
-    toggleQuick() {
-      if (platform.openSettings?.()) return
-      if (web) stop()
-      publish({ quick: !state.quick })
-    },
+    toggleQuick,
     hasBridge: () => !!platform.hasBridge?.(),
     openNative: () => !!platform.openNative?.(),
     reset() {
       publish({ alert: '', journal: [] })
       voice.stop()
       resetLayout()
-      patch({ ...defaults })
+      patch(restore(null, device))
       try {
         storage.removeItem(preferenceKey)
       } catch {

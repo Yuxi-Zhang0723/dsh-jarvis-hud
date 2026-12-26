@@ -52,15 +52,44 @@ function Options(props: Props & { remove(): void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const node = dialog.current!
+    const scope = node.getRootNode() as ShadowRoot
+    const previous = scope.activeElement ?? document.activeElement
     node.showModal()
-    return () => node.close()
+    node.querySelector<HTMLElement>('.jv-bar button:last-of-type')?.focus()
+    return () => {
+      node.close()
+      // Safety layout briefly keeps the launcher inert while the dialog closes.
+      // Restore focus only after relayout and only if the user has not moved on.
+      if (previous instanceof HTMLElement) {
+        const restoreFocus = (retry: boolean) => {
+          if (
+            !previous.isConnected ||
+            scope.activeElement ||
+            (document.activeElement && document.activeElement !== document.body)
+          )
+            return
+          if (previous.closest('[inert]')) {
+            if (retry) requestAnimationFrame(() => restoreFocus(false))
+            return
+          }
+          previous.focus({ preventScroll: true })
+        }
+        requestAnimationFrame(() => restoreFocus(true))
+      }
+    }
   }, [])
   const close = () => {
     props.runtime.stop()
     props.runtime.toggleQuick()
   }
   return (
-    <dialog ref={dialog} className="jv jv-options" aria-label="网页全息设置" onCancel={close}>
+    <dialog
+      ref={dialog}
+      className="jv jv-options"
+      data-jv-os={props.runtime.device}
+      aria-label="网页全息设置"
+      onCancel={close}
+    >
       <div className="jv-bar">
         <span>HUD　/　WEB</span>
         <button type="button" onClick={() => queueMicrotask(props.remove)}>
@@ -96,6 +125,7 @@ function App({ runtime: r, remove }: { runtime: Runtime; remove: () => void }) {
   return (
     <div
       className="jv-shell"
+      data-jv-os={r.device}
       data-light={light || undefined}
       data-fx={s.effects || undefined}
       data-hover={(s.effects && s.hover) || undefined}

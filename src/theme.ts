@@ -77,8 +77,9 @@ export function tokens(s: Settings): Tokens {
   put(raised, 'input-major login-input bubble', sp)
   put(menu, 'menu selector tip', sp)
   values['--dsw-font-family'] =
-    'ui-monospace, "SFMono-Regular", Consolas, "PingFang SC", "Microsoft YaHei", sans-serif'
-  values['--ds-font-family-code'] = 'ui-monospace, "SFMono-Regular", Consolas, monospace'
+    'ui-monospace, "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
+  values['--ds-font-family-code'] =
+    'ui-monospace, "SFMono-Regular", Menlo, "Cascadia Mono", Consolas, monospace'
   values['--jv-opacity'] = String(s.opacity)
   values['--jv-speed'] = String(s.speed * s.interactionSpeed)
   values['--jv-glow'] = String(s.effects && s.glow ? s.intensity : 0)

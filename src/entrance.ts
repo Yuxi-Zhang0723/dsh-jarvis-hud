@@ -72,7 +72,7 @@ function sweep(
 /** Track layout boxes only. No text extraction, ranges, clones, injected
  * wrappers, host attributes, or character-data mutation records. */
 function create(current: () => Settings, select: () => Surface | undefined): Entrance {
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const reduced = matchMedia('(prefers-reduced-motion: reduce), (forced-colors: active)')
   const active = new Map<HTMLElement, Animation>()
   const watched = new Set<HTMLElement>()
   let seen = new WeakMap<HTMLElement, Size>()

@@ -7,11 +7,25 @@ import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
+import { dshCommand } from '../scripts/desktop-tools.mjs'
 
-const home = await mkdtemp(join(tmpdir(), 'jarvis-e2e-'))
+const cli = dshCommand()
+const home = await mkdtemp(join(tmpdir(), 'jarvis e2e-'))
 const docs = join(home, 'Documents')
 const env = {
-  ...process.env,
+  // Start from an allow-list, not the developer's provider or account environment.
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([k]) =>
+      /^(PATH|PATHEXT|SystemRoot|ComSpec|WINDIR|SystemDrive|LANG|LC_ALL|PROCESSOR_ARCHITECTURE)$/i.test(k),
+    ),
+  ),
+  ...cli.env,
+  APPDATA: join(home, 'Roaming'),
+  LOCALAPPDATA: join(home, 'Local'),
+  TMP: home,
+  TEMP: home,
+  TMPDIR: home,
+  CI: '1',
   DSH_TELEMETRY_DISABLED: '1',
   DSH_TELEMETRY_MODE: 'DISABLED',
   DSH_AGENTS_HOME: join(home, 'agents'),
@@ -22,10 +36,21 @@ const env = {
   DSH_HOME: join(home, 'dsh'),
   XDG_CONFIG_HOME: join(home, 'config'),
 }
-for (const key of Object.keys(env)) if (/(?:KEY|TOKEN|PASSWORD|SECRET)$/i.test(key)) delete env[key]
 const port = Number(process.env.TEST_PORT || 3190)
 assert(Number.isInteger(port) && port >= 1024 && port <= 65535)
-const cli = process.platform === 'win32' ? 'dsh.cmd' : 'dsh'
+function runCLI(args) {
+  try {
+    execFileSync(cli.exe, [...cli.args, ...args], {
+      env,
+      cwd: home,
+      stdio: 'pipe',
+      timeout: 90000,
+      windowsHide: true,
+    })
+  } catch {
+    throw Error('DSH CLI operation failed (' + args[0] + '). Check CLI, pnpm and the plugin path.')
+  }
+}
 const patch = join(home, 'test.yml')
 let child, browser
 try {
@@ -36,24 +61,30 @@ try {
       JSON.stringify(docs) +
       '\n',
   )
-  const spec = process.argv[2] ? 'file:' + resolve(process.argv[2]) : process.cwd()
-  console.log('DSH', execFileSync(cli, ['--version'], { env, encoding: 'utf8' }).trim())
-  execFileSync(cli, ['plugin', '--profile', 'web', 'add', '--ignore-scripts', spec], {
-    env,
-    cwd: home,
-    stdio: 'inherit',
-  })
-  child = spawn(cli, ['web', '--patch', patch, '--no-open', '--host', '127.0.0.1', '--port', String(port)], {
-    env,
-    cwd: home,
-    stdio: ['ignore', 'pipe', 'pipe'],
+  const spec = process.argv[2] ? 'file:' + resolve(process.argv[2]).replaceAll('\\', '/') : process.cwd()
+  runCLI(['--version'])
+  runCLI(['plugin', '--profile', 'web', 'add', '--ignore-scripts', spec])
+  child = spawn(
+    cli.exe,
+    [...cli.args, 'web', '--patch', patch, '--no-open', '--host', '127.0.0.1', '--port', String(port)],
+    {
+      env,
+      cwd: home,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  )
+  let spawnFailed = false
+  child.on('error', () => {
+    spawnFailed = true
   })
   let boot = ''
   child.stdout.on('data', (c) => {
     if (boot.length < 30000) boot += c
   })
   child.stderr.resume()
-  for (let i = 0; i < 150 && child.exitCode === null && !boot.includes('dsh web: http'); i++) await sleep(200)
+  for (let i = 0; i < 150 && !spawnFailed && child.exitCode === null && !boot.includes('dsh web: http'); i++)
+    await sleep(200)
   const address = boot.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+\S*)/)?.[1]
   if (!address || Number(new URL(address).port) !== port) throw Error('DSH failed to start on loopback')
   browser = await chromium.launch({
@@ -102,9 +133,16 @@ try {
   const button = (parent, name) => parent.getByRole('button', { name, exact: true })
   await button(panel, '折叠并停止语音').click()
   await button(panel, '展开全息面板').click()
-  await page.keyboard.press('Alt+Shift+H')
+  const os = (await panel.getAttribute('data-jv-os'))?.toLowerCase()
+  const hudKey =
+    os === 'windows' || os === 'win'
+      ? 'Control+Alt+h'
+      : os === 'mac' || os === 'macos'
+        ? 'Control+Meta+h'
+        : 'Alt+Shift+H'
+  await page.keyboard.press(hudKey)
   await page.locator('[data-jv-back]').waitFor({ state: 'detached' })
-  await page.keyboard.press('Alt+Shift+H')
+  await page.keyboard.press(hudKey)
   await page.locator('[data-jv-back]').waitFor()
   await button(panel, '界面设置').click()
   if (await page.locator('.jv-quick').count()) {
@@ -182,10 +220,14 @@ try {
   )
 } finally {
   await browser?.close()
-  if (child && child.exitCode === null) {
+  if (child?.pid && child.exitCode === null && child.signalCode === null) {
     const closed = once(child, 'exit')
     child.kill()
     await Promise.race([closed, sleep(2500, undefined, { ref: false })])
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL')
+      await Promise.race([closed, sleep(1000, undefined, { ref: false })])
+    }
   }
-  await rm(home, { recursive: true, force: true, maxRetries: 2 })
+  await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }

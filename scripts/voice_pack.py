@@ -50,14 +50,23 @@ def local(raw, base, extensions, *, private=False, output=False):
     rest = raw[len(name.drive):]
     if ".." in name.parts or re.search(r"[:<>|?*`$;\x00-\x1f]", rest) or name.suffix.lower() not in extensions:
         raise Invalid("路径或文件扩展名不符合要求。")
-    if name.drive and not name.is_absolute():
+    if (name.drive or name.root) and not name.is_absolute():
         raise Invalid("请使用完整的本机路径。")
+    if os.name == "nt":
+        # os.path.isreserved was introduced in 3.13. On older Python releases
+        # check every component instead of only the final filename.
+        for part in name.parts[1 if name.anchor else 0:]:
+            reserved = os.path.isreserved(part) if hasattr(os.path, "isreserved") else Path(part).is_reserved()
+            if reserved or part.endswith((" ", ".")):
+                raise Invalid("请勿使用 Windows 设备名或末尾带空格、点号的路径。")
     path = base / name
     if private and not path.is_relative_to(ROOT / "private"):
         raise Invalid("配置和输出文件必须放在项目的 private 目录内。")
     if path.resolve() != path or path.is_symlink():
         raise Invalid("请使用实际文件和目录，不使用链接。")
     if output:
+        if name.suffix not in extensions:
+            raise Invalid("应答包扩展名须为小写 .jvpack。")
         if not path.parent.is_dir() or path.exists():
             raise Invalid("请先创建输出目录并指定未使用的包名。")
     elif not path.is_file() or not path.stat().st_size:
@@ -254,6 +263,12 @@ def main():
         HF_HUB_DISABLE_TELEMETRY="1", DO_NOT_TRACK="1", CUDA_VISIBLE_DEVICES="",
         TORCH_FORCE_WEIGHTS_ONLY_LOAD="1",
     )
+    if os.name == "nt":
+        # The adapter uses binary pipes. Never translate sample bytes 0A
+        # and 1A to CRLF or EOF in the Windows C runtime.
+        import msvcrt
+        msvcrt.setmode(0, os.O_BINARY)
+        msvcrt.setmode(1, os.O_BINARY)
     sys.addaudithook(offline_guard)
     # Reserve clean binary output, even if a native backend prints diagnostics.
     with os.fdopen(os.dup(1), "wb") as audio, os.fdopen(os.dup(2), "w", encoding="utf-8") as status:

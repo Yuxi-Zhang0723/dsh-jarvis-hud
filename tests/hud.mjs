@@ -35,10 +35,25 @@ const host = await build({
         return clear.apply(this,args)
       }
       window.paint = (props,settings={}) => app.render(
+        <div style={{position:'fixed',inset:0}}>
+        <div data-jv-zone="" style={{position:'absolute',width:0,height:0}}/>
         <Background settings={{...defaults,...settings}} scan={0} {...props}
           onDegrade={()=>{window.degraded++}}
           onFailure={()=>{window.fatal++}} />
+        </div>
       )
+      window.zoom = scale => {
+        document.body.style.zoom=scale
+        const anchor=shadow.querySelector('[data-jv-zone]')
+        Object.assign(anchor.style, scale===1 ? {width:'0',height:'0'} :
+          {left:'135px',top:'42px',width:'365px',height:'220px'})
+      }
+      window.aligned = () => {
+        const goal=shadow.querySelector('[data-jv-zone]').getBoundingClientRect()
+        const ring=shadow.querySelectorAll('canvas')[1].getBoundingClientRect()
+        return Math.abs((goal.left-ring.left)+(goal.width-ring.width)/2)<1 &&
+          Math.abs((goal.top-ring.top)+(goal.height-ring.height)/2)<1
+      }
       window.probe = () => {
         const canvases=[...shadow.querySelectorAll('canvas')]
         if(!canvases.length)return null
@@ -97,6 +112,11 @@ try {
   await page.waitForFunction(() => window.draws > 0)
   assert.deepEqual(await page.evaluate(() => window.beamChanges()), [true, true, true])
   assert.deepEqual(await probe(), { count: 3, centre: 255, pixels: true, opacity: 1, passive: true })
+  for (const scale of [1.25, 1.5]) {
+    await page.evaluate((scale) => window.zoom(scale), scale)
+    await page.waitForFunction(() => window.aligned())
+  }
+  await page.evaluate(() => window.zoom(1))
   for (const light of [false, true]) {
     await page.evaluate((light) => window.paint({ overlay: true, light, streaming: true, scan: 1 }), light)
     await page.waitForFunction((light) => {
@@ -115,6 +135,17 @@ try {
   assert.equal(await page.evaluate(() => window.draws), count)
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await page.waitForFunction((count) => window.draws > count, count)
+  // Live OS accessibility changes must stop work without losing preferences.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.waitForTimeout(180)
+  const idle = await page.evaluate(() => window.draws)
+  await page.waitForTimeout(250)
+  assert.equal(await page.evaluate(() => window.draws), idle)
+  await page.emulateMedia({ forcedColors: 'active' })
+  await page.waitForFunction(() => !window.probe())
+  assert.equal(await page.evaluate(() => window.degraded + window.fatal), 0)
+  await page.emulateMedia({ forcedColors: 'none', reducedMotion: 'no-preference' })
+  await page.waitForFunction((n) => window.mode() === 'webgl' && window.draws > n, idle)
   // A failed WebGL context leaves two working canvases, with no retry on
   // resize. Only an explicit disable/re-enable cycle requests a new context.
   await page.evaluate(() => window.loseGL())
@@ -159,7 +190,7 @@ try {
   assert.equal(await page.evaluate(() => window.draws), stopped)
   assert.deepEqual(errors, [])
   console.log(
-    'PASS HUD: opaque DSH, transparent dark/light shadow DOM, click-through, stream, suspend, GL loss/absence, retry, fatal 2D, dispose',
+    'PASS HUD: opaque DSH, transparent dark/light shadow DOM, click-through, zoomed anchor, stream, suspend, forced colors, GL loss/absence, retry, fatal 2D, dispose',
   )
 } finally {
   await browser.close()

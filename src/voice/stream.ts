@@ -63,6 +63,7 @@ export class SpeechQueue {
   monitorUntil?: number
   announced = false
   lastVolume?: number
+  readonly voicePins = new Map<string, string>()
 
   constructor(
     readonly purpose: SpeechPurpose = 'stream',
@@ -116,5 +117,6 @@ export class SpeechQueue {
     this.cursor = 0
     this.sealed = true
     this.lastVolume = undefined
+    this.voicePins.clear()
   }
 }

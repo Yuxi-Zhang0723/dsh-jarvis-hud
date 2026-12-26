@@ -1,10 +1,10 @@
-# J.A.R.V.I.S. HUD 1.3.0 隐私与安全自检
+# J.A.R.V.I.S. HUD 1.4.0 隐私与安全自检
 
 先选要验证的版本。**DSH WebUI 用 A 版**。检查某个版本时，请关闭另一个版本，避免重复朗读、快捷键冲突或混淆网络来源。
 
 | 项目 | A · DSH Cordis 插件 | B · 浏览器扩展 |
 | --- | --- | --- |
-| 安装包 | `dsh-jarvis-hud-1.3.0.tgz` | `jarvis-hud-browser-1.3.0.zip` |
+| 安装包 | `dsh-jarvis-hud-1.4.0.tgz` | `jarvis-hud-browser-1.4.0.zip` |
 | 生效范围 | DSH 桌面端或 WebUI 的当前插件配置 | 在受信任的 HTTP(S) 标签页点击工具栏图标后生效 |
 | 默认行为 | 使用 DSH 的主题、插槽和当前主会话状态。语音关闭 | 仅叠加显示。页面适配、语音和朗读分别关闭 |
 | 普通语音文字 | 核对后交给 DSH。跳过确认须另行授权 | 另行允许页面适配，逐次确认后只填入空输入框 |
@@ -22,19 +22,19 @@
 macOS 或 Linux 可在下载目录执行以下检查，只保留所测版本的命令。若系统没有 `shasum`，可用 `sha256sum 文件名`。
 
 ```bash
-shasum -a 256 dsh-jarvis-hud-1.3.0.tgz
-tar -tzf dsh-jarvis-hud-1.3.0.tgz
-shasum -a 256 jarvis-hud-browser-1.3.0.zip
-unzip -Z1 jarvis-hud-browser-1.3.0.zip
+shasum -a 256 dsh-jarvis-hud-1.4.0.tgz
+tar -tzf dsh-jarvis-hud-1.4.0.tgz
+shasum -a 256 jarvis-hud-browser-1.4.0.zip
+unzip -Z1 jarvis-hud-browser-1.4.0.zip
 ```
 
 Windows PowerShell 可执行以下检查。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\dsh-jarvis-hud-1.3.0.tgz
-tar.exe -tzf .\dsh-jarvis-hud-1.3.0.tgz
-Get-FileHash -Algorithm SHA256 .\jarvis-hud-browser-1.3.0.zip
-tar.exe -tf .\jarvis-hud-browser-1.3.0.zip
+Get-FileHash -Algorithm SHA256 .\dsh-jarvis-hud-1.4.0.tgz
+tar.exe -tzf .\dsh-jarvis-hud-1.4.0.tgz
+Get-FileHash -Algorithm SHA256 .\jarvis-hud-browser-1.4.0.zip
+tar.exe -tf .\jarvis-hud-browser-1.4.0.zip
 ```
 
 ## 2. 对照网络活动
@@ -73,6 +73,10 @@ tar.exe -tf .\jarvis-hud-browser-1.3.0.zip
 - [ ] 对两版分别测试「发送上屏草稿」和「清空当前会话」。它们都要另行确认。前者可能发送原有文字及附件，后者仅尝试新建空白会话，原记录应保留。先取消、失焦或切换目标，确认旧操作已失效。验证成功路径时只用虚构草稿并检查目标和发送次数。
 
 ## 4. 麦克风、端点检测和打断
+
+- [ ] 在 Windows 与 Mac 分别检查[快捷键表](../README.md#Windows-与-MacBook-快捷键)。输入法组词、编辑器和对话框期间不能触发语音。恢复设置或导入备份后，按唤醒键不应请求麦克风，直至再次启用语音。
+- [ ] 验证自动方案不持久化探测到的系统，手动选择仅记录方案与改过的键位。检查不读取完整 UA、硬件或设备清单。按「检查本地识别」不应采音或下载语言包。
+- [ ] 测试拔插耳机。接到设备变化事件后应停止当前采集，直到用户重试。云端播报单独开启后，自动音色仍只选本地。失去本地音色不应自动发送文本。
 
 - [ ] 启动、空闲、打开设置、仅开启语音、预览扫描，以及未启用打断时的朗读，都不应新占用麦克风。检查系统录音指示和浏览器使用状态。权限显示「允许」不代表当前正在录音。
 - [ ] 在本地支持可用且尚未授权的环境点击单次听写，拒绝麦克风权限。检查插件停止采集并关闭语音，界面可用且不循环申请。等待授权时先停止或失焦，再批准迟到的请求，也应立即释放音轨。系统可能短暂保留近期使用记录。

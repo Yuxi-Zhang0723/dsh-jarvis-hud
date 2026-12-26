@@ -1,3 +1,4 @@
+import { activeProfile, formatKey, problem, type KeyName } from './keyboard'
 import React, { useEffect, useRef, useState } from 'react'
 import { events } from './journal'
 import { scanPercent } from './simulation'
@@ -74,7 +75,8 @@ export function Panel(props: Props) {
   const [narrow, setNarrow] = useState(() => window.innerWidth < 1120)
   const [expanded, setExpanded] = useState(false)
   const active = !['idle', 'error'].includes(v.phase)
-  const folded = !active && v.phase !== 'error' && (s.collapsed || (narrow && !expanded))
+  const folded =
+    !(quick && !r.web) && !active && v.phase !== 'error' && (s.collapsed || (narrow && !expanded))
   const pct = scanPercent(s, time.getTime())
   useEffect(() => {
     const resize = () => setNarrow(innerWidth < 1120)
@@ -89,11 +91,32 @@ export function Panel(props: Props) {
     return () => clearInterval(id)
   }, [folded])
   const display = time.toTimeString().slice(0, 8)
-  const action = (icon: keyof typeof paths, title: string, click: () => void, disabled = false) => (
-    <button type="button" title={title} aria-label={title} onClick={click} disabled={disabled}>
-      <Glyph name={icon} />
-    </button>
-  )
+  const bindings: Partial<Record<keyof typeof paths, KeyName>> = {
+    menu: 'optionsKey',
+    mic: 'speakKey',
+    listen: 'wakeKey',
+    muted: 'muteKey',
+    speaker: 'muteKey',
+    stop: 'speakKey',
+  }
+  const os = activeProfile(s.keyProfile, r.device)
+  const action = (icon: keyof typeof paths, title: string, click: () => void, disabled = false) => {
+    const name = bindings[icon]
+    const key = name ? s[name] : ''
+    const enabled = key && !disabled && !problem(key, os, r.claimed)
+    return (
+      <button
+        type="button"
+        title={enabled ? title + ' · ' + formatKey(key, os) : title}
+        aria-label={title}
+        aria-keyshortcuts={enabled ? key.replace('Ctrl', 'Control') : undefined}
+        onClick={click}
+        disabled={disabled}
+      >
+        <Glyph name={icon} />
+      </button>
+    )
+  }
   const message =
     v.phase === 'confirm'
       ? v.reviewAction
@@ -115,6 +138,7 @@ export function Panel(props: Props) {
       )}
       {v.phase === 'confirm' && consent.dialog}
       <aside
+        data-jv-os={r.device}
         data-jv-panel="console"
         data-live={active || undefined}
         data-ghost={(s.ghost && !active) || undefined}
@@ -129,7 +153,13 @@ export function Panel(props: Props) {
         ) : (
           <>
             <header>
-              <div className="jv-grip" title="拖动面板，双击复位">
+              <div
+                className="jv-grip"
+                tabIndex={0}
+                role="group"
+                aria-label="移动面板，方向键微调，按住 Shift 加快，Home 复位"
+                title="拖动面板，双击复位"
+              >
                 <Glyph name="core" /> J.A.R.V.I.S.
               </div>
               {s.voice &&
@@ -257,13 +287,20 @@ function Instruments({ runtime: r, state: { settings: s } }: Props) {
   }).join(' ')
   return (
     <aside
+      data-jv-os={r.device}
       data-ghost={s.ghost || undefined}
       className="jv jv-panel jv-instruments"
       data-jv-panel="instruments"
       aria-label="反应堆模拟仪表"
     >
       <header>
-        <div className="jv-grip" title="拖动面板，双击复位">
+        <div
+          className="jv-grip"
+          tabIndex={0}
+          role="group"
+          aria-label="移动面板，方向键微调，按住 Shift 加快，Home 复位"
+          title="拖动面板，双击复位"
+        >
           <Glyph name="core" />
           ARC　/　模拟
         </div>
@@ -301,13 +338,20 @@ function Instruments({ runtime: r, state: { settings: s } }: Props) {
 function Journal({ runtime: r, state: { settings: s, journal } }: Props) {
   return (
     <aside
+      data-jv-os={r.device}
       className="jv jv-panel jv-journal"
       data-jv-panel="journal"
       data-ghost={s.ghost || undefined}
       aria-label="状态日志"
     >
       <header>
-        <div className="jv-grip" title="拖动面板，双击复位">
+        <div
+          className="jv-grip"
+          tabIndex={0}
+          role="group"
+          aria-label="移动面板，方向键微调，按住 Shift 加快，Home 复位"
+          title="拖动面板，双击复位"
+        >
           <Glyph name="journal" />
           LOG　/　事件
         </div>

@@ -218,13 +218,13 @@ function scope(t: TestContext, overrides: Partial<Settings> = {}, options: Parti
       constructor(public text: string) {}
     },
   })
-  const mediaDevices = {
+  const mediaDevices = Object.assign(new EventTarget(), {
     getUserMedia: async (constraints: MediaStreamConstraints) => {
       requests.push(constraints)
       flags.requests++
       return stream
     },
-  }
+  })
   const globals = {
     document: doc,
     navigator: { mediaDevices },
@@ -1349,4 +1349,274 @@ test('missing ended event and page exit each release a fading context exactly on
   assert.equal(FakeAudio.closed, 2)
   await new Promise((resolve) => setTimeout(resolve, 60))
   assert.equal(FakeAudio.closed, 2)
+})
+
+test('manual local check separates pack states and never requests microphone, downloads or speech', async (t) => {
+  const { controller, win, state, flags } = scope(t, { cloudAsr: true })
+  const count = FakeASR.installed
+  for (const [status, pattern] of [
+    ['downloadable', /手动准备/],
+    ['downloading', /正在准备/],
+    ['unavailable', /不支持离线/],
+    ['available', /尚未开启麦克风/],
+    ['unexpected', /无法确认/],
+  ] as const) {
+    win.SpeechRecognition = class extends FakeASR {
+      static status = status
+    }
+    await controller.checkLocal()
+    assert.match(state.current.message, pattern)
+  }
+  assert.equal(FakeASR.installed, count)
+  assert.equal(flags.requests, 0)
+  assert.equal(flags.spoken, 0)
+})
+
+test('recognition policy denial is not mistaken for microphone denial or a cloud fallback', async (t) => {
+  const { controller, win, flags, state, fallbacks } = scope(t, { cloudAsr: true })
+  win.SpeechRecognition = class extends FakeASR {
+    static async available(): Promise<string> {
+      throw new DOMException('synthetic', 'NotAllowedError')
+    }
+  }
+  await controller.start()
+  assert.equal(flags.requests, 0)
+  assert.equal(state.current.phase, 'error')
+  assert.match(state.current.message, /策略/)
+  assert.deepEqual(fallbacks, [])
+  win.SpeechRecognition = FakeASR
+  await controller.start()
+  assert.equal(flags.requests, 1)
+  assert.equal(FakeASR.last.processLocally, true)
+})
+
+test('manual check is cancellable and cannot replace a pending transcript', async (t) => {
+  const { controller, win, state } = scope(t)
+  let done!: (status: string) => void
+  win.SpeechRecognition = class extends FakeASR {
+    static async available(): Promise<string> {
+      return new Promise((resolve) => {
+        done = resolve
+      })
+    }
+  }
+  const task = controller.checkLocal()
+  controller.stop()
+  done('available')
+  await task
+  assert.equal(state.current.phase, 'idle')
+  win.SpeechRecognition = FakeASR
+  await controller.start()
+  FakeASR.last.say('synthetic draft')
+  await controller.checkLocal()
+  assert.equal(state.current.phase, 'confirm')
+})
+
+test('busy and missing microphones give different guidance and allow an explicit retry', async (t) => {
+  const { controller, mediaDevices, state, flags, fallbacks } = scope(t, { cloudAsr: true })
+  const acquire = mediaDevices.getUserMedia
+  for (const [name, pattern] of [
+    ['NotReadableError', /占用/],
+    ['NotFoundError', /未找到/],
+    ['OverconstrainedError', /降噪/],
+  ] as const) {
+    mediaDevices.getUserMedia = async () => {
+      throw new DOMException('driver_with_secret_id', name)
+    }
+    await controller.start()
+    assert.equal(state.current.phase, 'error')
+    assert.match(state.current.message, pattern)
+    assert.doesNotMatch(state.current.message, /driver_with_secret_id/)
+  }
+  assert.deepEqual(fallbacks, [])
+  mediaDevices.getUserMedia = acquire
+  await controller.start()
+  assert.equal(flags.requests, 1)
+  assert.equal(state.current.phase, 'listening')
+})
+
+test('device changes synchronously abort wake and discard stale ASR without re-opening input', async (t) => {
+  const { controller, mediaDevices, state, flags, sent } = scope(t, { autoSend: true, cloudAsr: true })
+  await controller.start(true)
+  const previous = FakeASR.last
+  const late = previous.onresult!
+  mediaDevices.dispatchEvent(new Event('devicechange'))
+  assert.equal(flags.stopped, true)
+  assert.equal(previous.aborted, true)
+  assert.equal(state.current.phase, 'error')
+  assert.match(state.current.message, /设备已变化/)
+  late({
+    resultIndex: 0,
+    results: [
+      { isFinal: true, 0: { transcript: 'Jarvis hello', confidence: 0.99 } },
+    ] as unknown as SpeechRecognitionResultList,
+  })
+  assert.deepEqual(sent, [])
+  assert.equal(flags.requests, 1)
+  await controller.start()
+  assert.equal(flags.requests, 2)
+  controller.stop()
+  mediaDevices.dispatchEvent(new Event('devicechange'))
+  assert.equal(state.current.phase, 'idle')
+})
+
+test('ended and muted microphone tracks stop once without listening for future device events', async (t) => {
+  const { controller, mediaDevices, state, flags } = scope(t)
+  for (const kind of ['ended', 'mute'] as const) {
+    await controller.start()
+    const track = FakeASR.last.track!
+    if (kind === 'ended') track.onended?.call(track, new Event('ended'))
+    else track.onmute?.call(track, new Event('mute'))
+    assert.equal(state.current.phase, 'error')
+    assert.equal(track.onended, null)
+    assert.equal(track.onmute, null)
+    assert.equal(FakeASR.last.aborted, true)
+    controller.stop()
+    mediaDevices.dispatchEvent(new Event('devicechange'))
+    assert.equal(state.current.phase, 'idle')
+  }
+  assert.equal(flags.requests, 2)
+})
+
+test('a device switch cancels barge-in monitoring and all remaining phrases', async (t) => {
+  const { controller, flags, mediaDevices, state, lines } = scope(t, {
+    ...streaming,
+    bargeIn: true,
+    listenAfterBreak: true,
+  })
+  controller.beginStream()
+  controller.stream('First. More.')
+  beginLine(lines[0])
+  await new Promise((resolve) => setImmediate(resolve))
+  mediaDevices.dispatchEvent(new Event('devicechange'))
+  controller.finish('First. More. Late.')
+  assert.equal(flags.stopped, true)
+  assert.equal(flags.requests, 1)
+  assert.equal(flags.cancelled, 1)
+  assert.equal(state.current.phase, 'error')
+  assert.equal(lines.length, 1)
+})
+
+test('a delayed voice catalog can arrive in several batches with empty change events', async (t) => {
+  const { controller, win, state, lines } = scope(t, { systemVoice: 'chosen' })
+  const synth = win.speechSynthesis
+  synth.getVoices = () => []
+  controller.preview()
+  synth.dispatchEvent(new Event('voiceschanged'))
+  synth.getVoices = () => [{ lang: 'zh_CN', name: 'Other', voiceURI: 'other', localService: true }]
+  synth.dispatchEvent(new Event('voiceschanged'))
+  assert.equal(state.current.phase, 'starting')
+  assert.equal(lines.length, 0)
+  synth.getVoices = () => [{ lang: 'zh-Hans-CN', name: 'Chosen', voiceURI: 'chosen', localService: true }]
+  synth.dispatchEvent(new Event('voiceschanged'))
+  synth.dispatchEvent(new Event('voiceschanged'))
+  assert.equal(lines.length, 1)
+  assert.equal(lines[0].voice?.name, 'Chosen')
+  await endLine(lines[0])
+})
+
+test('a briefly delayed voice without events resolves once, then stops all polling', async (t) => {
+  const { controller, win, lines } = scope(t)
+  const synth = win.speechSynthesis
+  let probes = 0
+  synth.getVoices = () => {
+    probes++
+    return []
+  }
+  controller.preview()
+  synth.getVoices = () => {
+    probes++
+    return [{ lang: 'zh-CN', name: 'Local', localService: true }]
+  }
+  for (let i = 0; i < 25 && !lines.length; i++) await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(lines.length, 1)
+  await endLine(lines[0])
+  const stable = probes
+  synth.dispatchEvent(new Event('voiceschanged'))
+  assert.equal(probes, stable)
+})
+
+test('a removed voice stops an active utterance, including its microphone and late stream tail', async (t) => {
+  const { controller, win, state, flags, lines } = scope(t, { ...streaming, bargeIn: true, cloudTts: true })
+  controller.beginStream()
+  controller.stream('第一句。第二句。')
+  beginLine(lines[0])
+  await new Promise((resolve) => setImmediate(resolve))
+  win.speechSynthesis.getVoices = () => [{ lang: 'zh-CN', name: 'Remote', localService: false }]
+  win.speechSynthesis.dispatchEvent(new Event('voiceschanged'))
+  assert.equal(flags.stopped, true)
+  assert.equal(flags.cancelled, 1)
+  assert.match(state.current.message, /音色/)
+  controller.finish('第一句。第二句。')
+  assert.equal(lines.length, 1)
+  win.speechSynthesis.getVoices = () => [{ lang: 'zh-CN', name: 'New Local', localService: true }]
+  win.speechSynthesis.dispatchEvent(new Event('voiceschanged'))
+  assert.equal(lines.length, 1)
+  controller.preview()
+  assert.equal(lines.length, 2)
+})
+
+test('a local URI cannot become a cloud service between two phrases, even with permission', async (t) => {
+  const { controller, win, lines, state } = scope(t, {
+    ...streaming,
+    cloudTts: true,
+    systemVoice: 'selected',
+  })
+  const local = { lang: 'zh-CN', name: 'Example', voiceURI: 'selected', localService: true }
+  win.speechSynthesis.getVoices = () => [local]
+  controller.beginStream()
+  controller.stream('开始。')
+  await endLine(lines[0])
+  win.speechSynthesis.getVoices = () => [{ ...local, localService: false }]
+  controller.stream('继续。')
+  assert.equal(lines.length, 1)
+  assert.equal(state.current.phase, 'error')
+  assert.match(state.current.message, /音色/)
+})
+
+test('system output errors allow a fresh manual preview, never automatic retries', async (t) => {
+  const { controller, state, lines } = scope(t)
+  controller.preview()
+  lines[0].onerror?.({ error: 'audio-busy' } as SpeechSynthesisErrorEvent)
+  assert.match(state.current.message, /占用/)
+  assert.equal(lines.length, 1)
+  controller.preview()
+  assert.equal(lines.length, 2)
+  await endLine(lines[1])
+})
+
+test('a genuine permission denial requires a new explicit gesture before retry', async (t) => {
+  const { controller, mediaDevices, flags, fallbacks, state } = scope(t)
+  const acquire = mediaDevices.getUserMedia
+  mediaDevices.getUserMedia = async () => {
+    throw new DOMException('denied', 'NotAllowedError')
+  }
+  await controller.start()
+  assert.equal(fallbacks.length, 1)
+  mediaDevices.getUserMedia = acquire
+  mediaDevices.dispatchEvent(new Event('devicechange'))
+  assert.equal(flags.requests, 0)
+  await controller.start()
+  assert.equal(flags.requests, 1)
+  assert.equal(state.current.phase, 'listening')
+})
+
+test('a changed service under the same URI needs a new selection between previews', async (t) => {
+  const { controller, settings, lines, win, state } = scope(t, { systemVoice: 'same', cloudTts: true })
+  const voice = { lang: 'zh-CN', name: 'Fixture', voiceURI: 'same', localService: true }
+  win.speechSynthesis.getVoices = () => [voice]
+  controller.preview()
+  await endLine(lines[0])
+  voice.localService = false
+  controller.preview()
+  assert.equal(state.current.phase, 'error')
+  assert.equal(lines.length, 1)
+  settings.systemVoice = ''
+  controller.sync()
+  settings.systemVoice = 'same'
+  controller.sync()
+  controller.preview()
+  assert.equal(lines.length, 2)
+  assert.equal(lines[1].voice?.localService, false)
+  assert.match(state.current.message, /可能上传/)
 })

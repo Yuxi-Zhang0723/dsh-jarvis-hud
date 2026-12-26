@@ -6,6 +6,7 @@ import io
 import json
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,7 +22,7 @@ spec.loader.exec_module(pack)
 
 class PackTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(prefix="Jarvis 本机 ")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.private = self.root / "private"
@@ -123,6 +124,36 @@ class PackTests(unittest.TestCase):
                 self.invoke(stdin=invalid)
         self.piper.load.assert_called_once()
 
+    def test_platform_paths_and_bom(self):
+        folder = self.private / "本机 模型"
+        folder.mkdir()
+        model = folder / "voice.onnx"
+        model.write_bytes(b"fixture")
+        config = folder / "model.json"
+        config.write_text("{}", encoding="utf-8-sig")
+        local = dict(self.cfg, modelPath=str(model), configPath="本机 模型/model.json")
+        self.config.write_text(json.dumps(local, ensure_ascii=False), encoding="utf-8-sig")
+        self.invoke()
+        self.piper.load.assert_called_once_with(str(model), config_path=str(config))
+        for name in ("private/demo.JVPACK", r"\\remote\share\demo.jvpack"):
+            with self.assertRaises(pack.Invalid):
+                pack.local(name, self.root, {".jvpack"}, private=True, output=True)
+        if os.name == "nt":
+            for path in ("C:demo.onnx", "NUL.onnx", r"\folder\model.onnx", "space. /demo.onnx"):
+                with self.assertRaises(pack.Invalid):
+                    pack.local(path, self.root, {".onnx"})
+
+    def test_windows_and_unix_binary_stdio(self):
+        # Test a real subprocess, replacing only the synthesizer. The fixture
+        # includes a newline and DOS EOF in the PCM stream, plus native noise.
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--binary-fixture"],
+            input="本地测试。\r\n".encode("utf-8"), capture_output=True, timeout=15, check=True,
+        )
+        self.assertEqual(result.stderr, b"")
+        self.verify_wave(result.stdout, 16000)
+        self.assertEqual(result.stdout[44:], bytes([10, 26, 13, 10]))
+
     def test_no_implicit_fetch_for_pinyin(self):
         self.metadata.write_text('{"phoneme_type":"pinyin"}', encoding="utf-8")
         with self.assertRaises(pack.Invalid):
@@ -190,5 +221,19 @@ class PackTests(unittest.TestCase):
         self.assertFalse(self.destination.exists())
 
 
+def binary_fixture():
+    def render(text):
+        if text != "本地测试。":
+            raise ValueError("UTF-8 mismatch")
+        os.write(1, b"mock backend noise")
+        return pack.canonical(16000, bytes([10, 26, 13, 10]))
+
+    with patch.object(pack, "open_voice", return_value=render):
+        sys.argv = ["voice_pack.py", "--config", "private/voice.local.json", "--stdin"]
+        return pack.main()
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--binary-fixture"]:
+        sys.exit(binary_fixture())
     unittest.main()

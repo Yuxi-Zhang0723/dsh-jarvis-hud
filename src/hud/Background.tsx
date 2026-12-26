@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import type { Settings } from '../settings'
 import { FrameBudget, Motion } from './animation'
 import { drawMotion, drawPlate, type Trace, type View } from './plate'
@@ -139,11 +139,22 @@ function mount(host: HTMLDivElement, plate: HTMLCanvasElement, overlay: HTMLCanv
   function measure() {
     const w = host.clientWidth
     const h = host.clientHeight
-    const area = floating ? undefined : zone?.getBoundingClientRect()
-    const compact = area && area.height > 0 && area.height < h && area.width > 0
-    const cx = compact ? area.left + area.width / 2 : w / 2
-    const cy = compact ? area.height / 2 : h / 2
-    const side = compact ? Math.min(area.height * 0.87, area.width * 0.65) : Math.min(h * 0.68, w * 0.65)
+    const anchor = floating ? undefined : zone?.getBoundingClientRect()
+    let cx = w / 2,
+      cy = h / 2,
+      side = Math.min(h * 0.68, w * 0.65)
+    // Bounding rectangles include CSS zoom while canvas coordinates do not.
+    // Derive the local stage from these two plugin-owned boxes alone.
+    if (anchor?.width && anchor.height) {
+      const stage = host.getBoundingClientRect()
+      if (stage.width && stage.height && anchor.height < stage.height) {
+        const sx = w / stage.width,
+          sy = h / stage.height
+        cx = (anchor.left - stage.left + anchor.width / 2) * sx
+        cy = (anchor.top - stage.top + anchor.height / 2) * sy
+        side = Math.min(anchor.height * sy * 0.87, anchor.width * sx * 0.65)
+      }
+    }
     view = { w, h, side, cx, cy, floating, light }
     if (!w || !h) return
     // A fixed supersampling ceiling and a CSS-area budget, no device queries.
@@ -392,5 +403,15 @@ function Stage(props: Props) {
 }
 
 export function Background(props: Props) {
-  return props.settings.enabled && props.settings.hud ? <Stage {...props} /> : null
+  // Forced-colors does not remap canvas pixels. Release decorative layers
+  // and GPU resources immediately, then restore with the same settings.
+  const [contrast, setContrast] = useState(() => window.matchMedia('(forced-colors: active)').matches)
+  useLayoutEffect(() => {
+    const colors = window.matchMedia('(forced-colors: active)')
+    const change = () => setContrast(colors.matches)
+    change()
+    colors.addEventListener('change', change)
+    return () => colors.removeEventListener('change', change)
+  }, [])
+  return !contrast && props.settings.enabled && props.settings.hud ? <Stage {...props} /> : null
 }

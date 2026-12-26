@@ -4,6 +4,27 @@ export type PanelId = (typeof panelNames)[number]
 export type Point = { x: number; y: number }
 export type Size = { width: number; height: number }
 export type Box = Point & Size
+export type View = Size & { clearance?: number }
+
+/** Work in CSS pixels within the visible portion of the layout viewport.
+ * Browser pinch zoom can move its origin. No display identity or scale is stored. */
+export function visibleArea(
+  layout: Size,
+  visual?: { offsetLeft: number; offsetTop: number; width: number; height: number } | null,
+): Box {
+  const x = Math.max(0, visual?.offsetLeft ?? 0)
+  const y = Math.max(0, visual?.offsetTop ?? 0)
+  return {
+    x,
+    y,
+    width: Math.max(0, Math.min(layout.width - x, visual?.width ?? layout.width)),
+    height: Math.max(0, Math.min(layout.height - y, visual?.height ?? layout.height)),
+  }
+}
+
+export function topInset(view: View) {
+  return Math.max(view.height < 420 ? 8 : 62, view.clearance ?? 0)
+}
 export type Layout = Partial<Record<PanelId, Point>>
 export const layoutKey = 'dsh.jarvis.layout.v1'
 const unit = (v: number) => Math.max(0, Math.min(1, v))
@@ -56,14 +77,15 @@ export function overlaps(a: Box, b: Box, gap = 8) {
 export function place(
   id: PanelId,
   size: Size,
-  view: Size,
+  view: View,
   obstacles: readonly Box[],
   preferred?: Point,
 ): Box | undefined {
   const w = view.width - size.width,
     h = view.height - size.height
-  const top = Math.min(62, Math.max(8, h - 8))
-  if (w < 16 || h < 16 || size.width < 1 || size.height < 1) return
+  const top = topInset(view)
+  if (![w, h, top].every(Number.isFinite) || w < 16 || h < top + 8 || size.width < 1 || size.height < 1)
+    return
   const x = Math.min(w - 8, Math.max(8, preferred ? preferred.x * w : w - 22))
   const y = Math.min(
     h - 8,
@@ -99,10 +121,10 @@ export function place(
 }
 
 /** Attract matching edges, or align beside a neighbour. Safety placement still has the last word. */
-export function magnet(pos: Point, size: Size, view: Size, distance: number, peer?: Box): Point {
+export function magnet(pos: Point, size: Size, view: View, distance: number, peer?: Box): Point {
   if (!distance) return pos
   const xs = [8, view.width - size.width - 8],
-    ys = [62, view.height - size.height - 8]
+    ys = [topInset(view), view.height - size.height - 8]
   if (peer) {
     xs.push(peer.x, peer.x + peer.width - size.width, peer.x - size.width - 8, peer.x + peer.width + 8)
     ys.push(peer.y, peer.y + peer.height - size.height, peer.y - size.height - 8, peer.y + peer.height + 8)
@@ -113,6 +135,25 @@ export function magnet(pos: Point, size: Size, view: Size, distance: number, pee
   }
   return { x: snap(pos.x, xs), y: snap(pos.y, ys) }
 }
+/** Keep a short scrollable console available when a composer takes up most
+ * of a small window. Active voice controls must fit in full or be stopped. */
+export function fitPanel(
+  id: PanelId,
+  size: Size,
+  view: View,
+  obstacles: readonly Box[],
+  preferred?: Point,
+  canScroll = true,
+): Box | undefined {
+  const full = place(id, size, view, obstacles, preferred)
+  if (full || !canScroll || id !== 'console') return full
+  for (const height of [210, 168, 122]) {
+    if (height >= size.height) continue
+    const fitted = place(id, { width: size.width, height }, view, obstacles, preferred)
+    if (fitted) return fitted
+  }
+}
+
 export function groupSize(a: Size, b: Size) {
   return { width: Math.max(a.width, b.width), height: a.height + 8 + b.height }
 }

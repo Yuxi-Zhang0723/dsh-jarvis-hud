@@ -1,3 +1,5 @@
+import { activeProfile, keyNames, systemKeys, validKey, type Desktop, type KeyProfile } from './keyboard'
+export { shortcut, keyNames } from './keyboard'
 /** Only presentation preferences may be restored without a fresh decision. */
 export interface Settings {
   journal: boolean
@@ -14,6 +16,8 @@ export interface Settings {
   pitchEn: number
   pause: number
   pauseEn: number
+  keyProfile: KeyProfile
+  optionsKey: string
   wakeKey: string
   muteKey: string
   pageAccess: boolean
@@ -169,7 +173,6 @@ export const voiceProfiles = {
   adaptiveVolume: true,
   volume: 0.8,
 }
-export const keyNames = ['hudKey', 'speakKey', 'wakeKey', 'muteKey'] as const
 export const defaults: Settings = {
   ...cinema,
   ...permissionsOff,
@@ -197,10 +200,8 @@ export const defaults: Settings = {
   language: 'zh-CN',
   ...voiceProfiles,
   tts: 'system',
-  hudKey: 'Alt+Shift+H',
-  speakKey: 'Alt+Shift+J',
-  wakeKey: 'Alt+Shift+W',
-  muteKey: 'Alt+Shift+M',
+  keyProfile: 'auto',
+  ...systemKeys('classic'),
 }
 export const bounds = {
   panelDuration: [0, 600, 10],
@@ -234,6 +235,7 @@ export const bounds = {
 } as const
 export const preferenceKey = 'dsh.jarvis.visual.v1'
 const saved = [
+  'keyProfile',
   'panelDuration',
   'journal',
   'journalFolded',
@@ -247,8 +249,6 @@ const saved = [
   'pause',
   'pauseEn',
   'adaptiveVolume',
-  'wakeKey',
-  'muteKey',
   'snap',
   'grouped',
   'ghost',
@@ -292,30 +292,21 @@ const saved = [
   'flow',
   'pulse',
   'interactionSpeed',
-  'hudKey',
-  'speakKey',
   'language',
   'rate',
   'volume',
 ] as const
 
-export function shortcut(e: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'code'>) {
-  if (!(e.ctrlKey || e.metaKey || e.altKey) || !/^Key[A-Z]$/.test(e.code)) return ''
-  return [
-    e.ctrlKey && 'Ctrl',
-    e.metaKey && 'Meta',
-    e.altKey && 'Alt',
-    e.shiftKey && 'Shift',
-    e.code.slice(-1),
-  ]
-    .filter(Boolean)
-    .join('+')
+// An automatic profile serializes only deliberate edits. A backup made on
+// Windows inherits the Mac defaults when imported on a Mac and vice versa.
+export function encode(s: Settings, device: Desktop = 'classic'): string {
+  const base = systemKeys(activeProfile(s.keyProfile, device))
+  return JSON.stringify(
+    Object.fromEntries([...saved, ...keyNames.filter((k) => s[k] !== base[k])].map((k) => [k, s[k]])),
+  )
 }
-export function encode(s: Settings): string {
-  return JSON.stringify(Object.fromEntries(saved.map((k) => [k, s[k]])))
-}
-export function restore(value?: string | null): Settings {
-  const s = { ...defaults }
+export function restore(value?: string | null, device: Desktop = 'classic'): Settings {
+  const s: Settings = { ...defaults, ...systemKeys(device) }
   try {
     const parsed: Record<string, unknown> = JSON.parse(value ?? '{}')
     if (!parsed || typeof parsed !== 'object') return s
@@ -328,19 +319,40 @@ export function restore(value?: string | null): Settings {
       if (k === 'language' && (v === 'zh-CN' || v === 'en-GB')) s.language = v
       if (k === 'cueStyle' && (v === 'soft' || v === 'clear')) s.cueStyle = v
       if (k === 'fps' && (v === 30 || v === 60)) s.fps = v
-      if (
-        (k === 'speakKey' || k === 'hudKey' || k === 'muteKey' || k === 'wakeKey') &&
-        typeof v === 'string' &&
-        /^(?=Ctrl|Meta|Alt)(Ctrl\+)?(Meta\+)?(Alt\+)?(Shift\+)?[A-Z]$/.test(v)
-      )
-        s[k] = v
       if (k in bounds && typeof v === 'number' && Number.isFinite(v)) {
         const [min, max] = bounds[k as keyof typeof bounds]
         Object.assign(s, { [k]: Math.min(max, Math.max(min, k === 'density' ? Math.round(v) : v)) })
       }
     }
-    if (new Set(keyNames.map((k) => s[k])).size !== keyNames.length)
-      for (const key of keyNames) s[key] = defaults[key]
+    if (parsed.keyProfile === 'windows' || parsed.keyProfile === 'mac' || parsed.keyProfile === 'classic')
+      s.keyProfile = parsed.keyProfile
+    const base = systemKeys(activeProfile(s.keyProfile, device))
+    Object.assign(s, base)
+    const edits = new Set<(typeof keyNames)[number]>()
+    for (const key of keyNames) {
+      const value = parsed[key]
+      // v1.3 saved all four defaults even when the user never edited them.
+      if (!Object.hasOwn(parsed, 'keyProfile') && value === defaults[key]) continue
+      if (validKey(value)) {
+        s[key] = value
+        edits.add(key)
+      }
+    }
+    // Two explicit assignments for one chord indicate an ambiguous backup.
+    const ambiguous = [...edits].filter((k) => s[k] && [...edits].some((j) => j !== k && s[j] === s[k]))
+    for (const key of ambiguous) {
+      s[key] = base[key]
+      edits.delete(key)
+    }
+    // Prefer deliberate overrides when an OS change assigns a new default to an
+    // existing key. Leave the other command unbound instead of deleting unrelated edits.
+    const occupied = new Set<string>()
+    for (const name of [...edits, ...keyNames.filter((name) => !edits.has(name))]) {
+      const key = s[name]
+      if (!key) continue
+      if (occupied.has(key)) s[name] = ''
+      else occupied.add(key)
+    }
   } catch {
     /* A damaged preference never grants a permission. */
   }

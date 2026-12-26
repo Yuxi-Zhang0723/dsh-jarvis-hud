@@ -1,0 +1,51 @@
+name: Desktop compatibility
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Desktop / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install locked dependencies without package scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check launcher resolution
+        run: node --test scripts/desktop-tools.test.mjs
+      - name: Build both clients, run unit tests and verify the plugin package
+        run: npm run check
+      - name: Check local WAV generation with mock engines
+        run: python -I -B tests/voice_pack_test.py -v
+      - name: Install the Chromium headless shell for this Playwright version
+        run: node node_modules/playwright-core/cli.js install --only-shell chromium
+      - name: Check Windows and macOS interactions with local fixtures
+        run: node tests/desktop.mjs
+      - name: Check desktop scaling and floating panels
+        run: npm run test:layout
+      - name: Verify local plugin privacy and teardown
+        run: node tests/isolated.mjs
+      - name: Verify the synthetic HUD and response effects
+        run: npm run test:visual

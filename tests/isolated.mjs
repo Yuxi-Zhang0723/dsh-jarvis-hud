@@ -67,7 +67,13 @@ function fixture(React, dom, createRoot) {
     }
     let reached = false
     plugin.apply({
-      get: () => undefined,
+      get: (id) =>
+        id === 'shortcuts'
+          ? {
+              platform: 'macos',
+              describeBinding: ({ code }) => ({ conflicts: code === 'KeyH' && window.taken ? ['host'] : [] }),
+            }
+          : undefined,
       effect: (setup) => effects.push(setup()),
       sessions: { binding: () => binding, retainInfo: () => source({ retainedBy: { mainView: 1 } }) },
       theme: {
@@ -170,6 +176,18 @@ try {
   await page.getByText('等待输入', { exact: true }).waitFor()
   assert.equal(await flag('本次启用').isChecked(), false)
   assert.deepEqual(await stats(), [true, 5, 1, 3, []])
+  await page.evaluate(() => {
+    window.taken = true
+  })
+  await page.keyboard.press('Control+Meta+h')
+  assert.equal(await page.locator('[data-jarvis-hud]').count(), 1)
+  await page.evaluate(() => {
+    window.taken = false
+  })
+  await page.keyboard.press('Control+Meta+h')
+  await canvases(0)
+  await page.keyboard.press('Control+Meta+h')
+  await canvases(3)
   await button('折叠并停止语音').click()
   await button('展开全息面板').click()
   await flag('独立仪表面板').check()

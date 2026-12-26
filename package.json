@@ -1,6 +1,6 @@
 {
   "name": "dsh-jarvis-hud",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "A local-first, holographic Cordis skin for DeepSeek Harness Desktop and Web",
   "type": "module",
   "private": true,
@@ -55,6 +55,8 @@
     "check:pack": "node scripts/verify-pack.mjs",
     "build:web": "node scripts/build-web.mjs",
     "test:web": "npm run build:web && node tests/extension.mjs",
+    "test:desktop": "node tests/desktop.mjs",
+    "test:layout": "node tests/layout.mjs",
     "test:visual": "node tests/hud.mjs && node tests/entrance.mjs"
   },
   "devDependencies": {

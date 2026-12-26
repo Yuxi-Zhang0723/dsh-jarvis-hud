@@ -1,11 +1,12 @@
+import { ShortcutEditor } from './ShortcutEditor'
+import { listSystemVoices } from './voice'
+import { desktopLabels } from './keyboard'
 import React, { useState, useEffect } from 'react'
 import {
   bounds,
   cinema,
   ultra,
   performanceMode,
-  shortcut,
-  keyNames,
   voiceProfiles,
   type Settings,
   encode,
@@ -73,27 +74,25 @@ export function SettingsPage({ runtime: r, state }: Props) {
   const [configuration, setConfiguration] = useState('')
   const [hint, setHint] = useState('')
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  const [catalogRefresh, refresh] = useState(0)
   useEffect(() => {
-    // Do not initialize the browser voice catalog before opt-in.
-    const synth = s.voice && s.tts === 'system' ? window.speechSynthesis : undefined
-    if (!synth || typeof synth.getVoices !== 'function') {
-      setVoices([])
-      return
+    // Only query the speech catalog after the user enables system speech.
+    let synth: SpeechSynthesis | undefined
+    try {
+      if (s.voice && s.tts === 'system') synth = window.speechSynthesis
+    } catch {
+      /* Disabled by host */
     }
-    const list = () =>
-      setVoices(
-        synth
-          .getVoices()
-          .filter(
-            (v) =>
-              v.lang.slice(0, 2).toLowerCase() === s.language.slice(0, 2) &&
-              (v.localService === true || (s.cloudTts && v.localService === false)),
-          ),
-      )
+    const list = () => setVoices(listSystemVoices(synth, s.language, s.cloudTts))
     list()
-    synth.addEventListener?.('voiceschanged', list)
-    return () => synth.removeEventListener?.('voiceschanged', list)
-  }, [s.voice, s.language, s.cloudTts, s.tts])
+    synth?.addEventListener?.('voiceschanged', list)
+    return () => synth?.removeEventListener?.('voiceschanged', list)
+  }, [s.voice, s.language, s.cloudTts, s.tts, catalogRefresh])
+  const jump = (event: React.MouseEvent, where: string) => {
+    const target = event.currentTarget.closest('.jv-settings')?.querySelector<HTMLElement>(where)
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'start' })
+  }
   const toggle = (k: Flag, label: string, disabled = false) => (
     <label className="jv-toggle" key={k}>
       {label}
@@ -152,31 +151,8 @@ export function SettingsPage({ runtime: r, state }: Props) {
       </label>
     )
   }
-  const hotkey = (k: (typeof keyNames)[number], label: string) => (
-    <label className="jv-line">
-      {label}
-      <button
-        type="button"
-        data-jv-capture=""
-        onFocus={() => setHint('按下带 Ctrl、Alt 或 Meta 的字母组合键。')}
-        onKeyDown={(e) => {
-          if (e.key === 'Tab' || e.key === 'Escape') return
-          e.preventDefault()
-          e.stopPropagation()
-          const key = shortcut(e)
-          if (!key) return
-          if (keyNames.some((name) => name !== k && key === s[name]))
-            return setHint('此组合已被占用，请换一个。')
-          r.patch({ [k]: key })
-          setHint('快捷键已更新。如果与宿主冲突，请另选组合。')
-        }}
-      >
-        {s[k]}
-      </button>
-    </label>
-  )
   return (
-    <section className="jv jv-settings" aria-label="J.A.R.V.I.S. 设置">
+    <section className="jv jv-settings" data-jv-os={r.device} aria-label="J.A.R.V.I.S. 设置">
       {consent.dialog}
       {alert && (
         <p role="alert">
@@ -186,11 +162,25 @@ export function SettingsPage({ runtime: r, state }: Props) {
       {failure && <p role="alert">{failure} 已停用皮肤。可先选性能模式，再重新启用。</p>}
       <header>
         <div>
-          <small>J.A.R.V.I.S. &nbsp; / &nbsp; HUD · 1.3</small>
+          <small>J.A.R.V.I.S. &nbsp; / &nbsp; HUD · 1.4 · {desktopLabels[r.device]}</small>
           <h2>{r.web ? '网页全息叠加' : '全息界面'}</h2>
         </div>
         {toggle('enabled', '启用皮肤')}
       </header>
+      <nav className="jv-line" aria-label="设置导航">
+        <button type="button" onClick={(e) => jump(e, '[data-jv-style]')}>
+          外观
+        </button>
+        <button type="button" onClick={(e) => jump(e, '[data-jv-speech]')}>
+          语音与权限
+        </button>
+        <button type="button" onClick={(e) => jump(e, '.jv-hotkeys')}>
+          快捷键
+        </button>
+        <button type="button" onClick={(e) => jump(e, 'summary')}>
+          配置备份
+        </button>
+      </nav>
       {r.web && (
         <section>
           <div className="jv-line">
@@ -205,7 +195,9 @@ export function SettingsPage({ runtime: r, state }: Props) {
       )}
       <section>
         <div className="jv-line">
-          <h3>外观与动效</h3>
+          <h3 tabIndex={-1} data-jv-style="">
+            外观与动效
+          </h3>
           <button onClick={() => r.patch(cinema)}>电影模式</button>
           <button onClick={() => r.patch(ultra)}>超感模式</button>
           <button onClick={() => r.patch(performanceMode)}>性能模式</button>
@@ -280,9 +272,20 @@ export function SettingsPage({ runtime: r, state }: Props) {
       </section>
       <section>
         <div className="jv-line">
-          <h3>语音交互</h3>
+          <h3 tabIndex={-1} data-jv-speech="">
+            语音交互
+          </h3>
           {toggle('voice', '本次启用', !s.enabled)}
         </div>
+        <p>
+          {r.device === 'mac'
+            ? '系统设置 → 隐私与安全性 → 麦克风。'
+            : r.device === 'windows'
+              ? '设置 → 隐私和安全性 → 麦克风，允许桌面应用访问。'
+              : '请在系统隐私设置中允许麦克风访问。'}
+          {r.web ? '允许浏览器及当前站点访问。' : '桌面版检查 DSH 的权限，WebUI 检查浏览器与站点权限。'}
+          更换音频设备后请重新开始听写。
+        </p>
         {r.web ? (
           <p>
             网页输入须逐条确认。请只在信任的页面使用麦克风。扩展不会请求自动发送，也不会访问网站内部接口。
@@ -371,6 +374,11 @@ export function SettingsPage({ runtime: r, state }: Props) {
                     style={{ maxWidth: '100%' }}
                   >
                     <option value="">自动优选本地音色</option>
+                    {s.systemVoice && !voices.some((v) => v.voiceURI === s.systemVoice) && (
+                      <option disabled value={s.systemVoice}>
+                        此前音色不可用，请刷新或重选
+                      </option>
+                    )}
                     {voices.map((v, i) => (
                       <option key={i} value={v.voiceURI}>
                         {v.localService ? '本地' : '云端'} · {v.name} ({v.lang})
@@ -384,6 +392,21 @@ export function SettingsPage({ runtime: r, state }: Props) {
               灵敏度越高，唤醒所需置信度越低。发声阈值越高，越不易被噪音触发。端点检测在说话后持续静音时提前收音。打断后请等提示再说下一句。只在前台按次启动，失焦即停止。
               {r.web ? '页面适配关闭时仍可控制皮肤。' : '自动发送可能触发 DSH 工具操作。'}
             </p>
+            {s.tts === 'system' && (
+              <div className="jv-line">
+                <button type="button" onClick={() => refresh((n) => n + 1)}>
+                  刷新音色
+                </button>
+                <span>
+                  {voices.some((v) => v.localService)
+                    ? '本地音色可用'
+                    : '暂无匹配的本地音色，请检查系统语音包。'}
+                </span>
+              </div>
+            )}
+            <button type="button" onClick={() => void r.voice.checkLocal()}>
+              检查本地识别
+            </button>
             <button disabled={s.muted} onClick={() => r.voice.preview()}>
               试听
             </button>
@@ -396,7 +419,7 @@ export function SettingsPage({ runtime: r, state }: Props) {
             <div className="jv-risk">
               <b>云端权限 · 仅本次</b>
               <p>
-                默认只使用本地语音。授权后浏览器可能传出音频或文本。两个开关独立，唤醒始终限本地。刷新后授权失效。
+                默认只使用本地语音。授权后浏览器可能传出音频或文本。自动优选只使用本地音色，授权后还需手选云端音色。唤醒始终限本地。刷新后授权失效。
               </p>
               <div className="jv-grid">
                 {toggle('cloudAsr', '允许云端识别')}
@@ -406,15 +429,8 @@ export function SettingsPage({ runtime: r, state }: Props) {
           </>
         )}
       </section>
+      <ShortcutEditor runtime={r} state={state} />
       <section>
-        <h3>快捷键</h3>
-        <p>点选后按组合键。只在当前窗口非编辑区生效。</p>
-        <div className="jv-grid">
-          {hotkey('hudKey', '切换背景')}
-          {hotkey('speakKey', '语音输入 / 停止')}
-          {hotkey('wakeKey', '唤醒 Jarvis')}
-          {hotkey('muteKey', '静音 / 恢复朗读')}
-        </div>
         <details>
           <summary>本机配置备份与恢复</summary>
           <p>
@@ -430,7 +446,7 @@ export function SettingsPage({ runtime: r, state }: Props) {
             value={configuration}
             onChange={(e) => setConfiguration(e.currentTarget.value)}
           />
-          <button onClick={() => setConfiguration(encode(s))}>显示当前配置</button>
+          <button onClick={() => setConfiguration(encode(s, r.device))}>显示当前配置</button>
           <button
             onClick={() => {
               try {
@@ -439,10 +455,10 @@ export function SettingsPage({ runtime: r, state }: Props) {
                   !obj ||
                   typeof obj !== 'object' ||
                   Array.isArray(obj) ||
-                  !Object.keys(JSON.parse(encode(s))).some((k) => Object.hasOwn(obj, k))
+                  !Object.keys(JSON.parse(encode(s, r.device))).some((k) => Object.hasOwn(obj, k))
                 )
                   throw Error()
-                r.patch(restore(configuration))
+                r.patch(restore(configuration, r.device))
                 setConfiguration('')
                 setHint('已导入本机偏好，语音授权已关闭。')
               } catch {

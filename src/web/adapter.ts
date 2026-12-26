@@ -71,6 +71,10 @@ export function pageAdapter(): Pick<Platform, 'action' | 'connect'> {
         if (event instanceof KeyboardEvent) {
           if (
             event.isComposing ||
+            event.keyCode === 229 ||
+            event.repeat ||
+            event.defaultPrevented ||
+            event.altKey ||
             event.key !== 'Enter' ||
             event.shiftKey ||
             !event.target.closest(site.composer)

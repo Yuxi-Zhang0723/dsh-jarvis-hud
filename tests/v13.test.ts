@@ -84,7 +84,7 @@ test('separate tuning survives restart, while short replies, voice names, clips 
   )
   for (const key of keyNames) {
     const keys = restore(JSON.stringify({ ...safe, [key]: safe.muteKey }))
-    assert.equal(new Set(keyNames.map((k) => keys[k])).size, 4)
+    assert.equal(new Set(keyNames.map((k) => keys[k])).size, keyNames.length)
   }
 })
 test('versioned artifacts and privacy docs refer to the same publish version', () => {

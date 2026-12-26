@@ -1,16 +1,23 @@
 .jv {
-  font:
-    13px/1.5 ui-monospace,
-    'SFMono-Regular',
-    Consolas,
-    'PingFang SC',
-    'Microsoft YaHei',
-    sans-serif;
+  --jv-ui:
+    system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --jv-mono:
+    ui-monospace, 'SFMono-Regular', Menlo, 'Cascadia Mono', Consolas, 'PingFang SC', 'Microsoft YaHei UI',
+    'Microsoft YaHei', monospace;
+  font: 13px/1.5 var(--jv-mono);
+  overflow-wrap: anywhere;
   color: #d5f2ff;
   color-scheme: dark;
   font-variant-numeric: tabular-nums;
   text-align: left;
   -webkit-app-region: no-drag;
+}
+.jv[data-jv-os='mac'] {
+  --jv-ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', system-ui, sans-serif;
+}
+.jv[data-jv-os='windows'] {
+  --jv-ui:
+    'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
 }
 .jv,
 .jv * {
@@ -41,7 +48,7 @@
   opacity: 0.44;
   cursor: default;
 }
-.jv :is(button, input, select):focus-visible {
+.jv :is(button, input, select, textarea, summary, h3[tabindex], .jv-grip):focus-visible {
   outline: 2px solid #80efff;
   outline-offset: 2px;
 }
@@ -58,8 +65,9 @@
   pointer-events: auto;
   top: max(78px, calc(var(--dsh-frame-top-clearance, 0px) + 24px));
   right: 22px;
-  width: min(263px, calc(100vw - 24px));
-  max-height: calc(100dvh - 94px);
+  width: min(263px, var(--jv-max-width, calc(100vw - 24px)));
+  max-height: min(var(--jv-max-height, calc(100dvh - 94px)), var(--jv-fit-height, 100dvh));
+  overscroll-behavior: contain;
   overflow: auto;
   scrollbar-width: thin;
   background:
@@ -87,11 +95,21 @@ body:has([data-jv-fx]) .jv-panel {
   box-shadow: 0 1px 7px #00e8ff;
 }
 .jv-panel header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   gap: 0;
   padding: 5px 8px 5px 15px;
   border-bottom: 1px solid #2b688252;
 }
+.jv-panel[data-compact] {
+  scroll-padding-top: 48px;
+}
+.jv-panel[data-compact] header {
+  background: #071d30;
+}
 .jv-panel header button {
+  flex-shrink: 0;
   padding: 5px;
   border: 0;
   background: transparent;
@@ -107,6 +125,7 @@ body:has([data-jv-fx]) .jv-panel {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.105em;
+  min-width: 0;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -124,7 +143,7 @@ body:has([data-jv-fx]) .jv-panel {
   letter-spacing: 0.045em;
 }
 .jv-status {
-  font-size: 11px;
+  font-size: 12px;
   color: #aac9da;
 }
 .jv-status::before {
@@ -139,9 +158,9 @@ body:has([data-jv-fx]) .jv-panel {
   box-shadow: 0 0 6px rgb(255 149 34 / calc(0.56 * var(--jv-glow)));
 }
 .jv-micro {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.045em;
-  color: #88b0c6;
+  color: #9bc3d7;
 }
 .jv-body > .jv-line:first-child {
   margin-bottom: 13px;
@@ -191,7 +210,11 @@ body:has([data-jv-fx]) .jv-panel {
   gap: 10px;
   margin-top: 12px;
   color: #a3bfd5;
-  font-size: 11px;
+  font-size: 12px;
+}
+.jv-quick .jv-line {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .jv-mini {
   width: 44px;
@@ -207,11 +230,15 @@ body:has([data-jv-fx]) .jv-panel {
   background: transparent;
   color: #48e8ff;
 }
+.jv-mini button:focus-visible {
+  outline-offset: -3px;
+}
 .jv-mini svg {
   width: 26px;
   height: 26px;
 }
 .jv-settings {
+  font-family: var(--jv-ui);
   padding: 20px 22px;
   background: linear-gradient(110deg, #082139, #061324 55%);
   border: 1px solid #285470;
@@ -227,28 +254,38 @@ body:has([data-jv-fx]) .jv-panel {
   margin: 0;
 }
 .jv-settings h2 {
-  font: 600 22px/1.5 system-ui;
+  font: 600 22px/1.5 var(--jv-ui);
   color: #eefaff;
 }
 .jv-settings h3 {
-  font: 600 16px/1.6 system-ui;
+  font: 600 16px/1.6 var(--jv-ui);
   margin-right: auto;
   color: #dff7ff;
 }
 .jv-settings header {
+  flex-wrap: wrap;
   padding: 0 0 18px;
 }
 .jv-settings small {
-  font: 11px/2 monospace;
+  font: 11px/2 var(--jv-mono);
   letter-spacing: 0.16em;
   color: #00e8ff;
+}
+.jv-settings > nav.jv-line {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 100px), 1fr));
+  margin-bottom: 14px;
+}
+.jv-settings :is(summary, h3[tabindex]) {
+  scroll-margin-top: 12px;
 }
 .jv-settings > section {
   padding: 18px 0 12px;
   border-top: 1px solid #29516d;
 }
 .jv-settings p {
-  font-family: system-ui;
+  font-family: var(--jv-ui);
   font-size: 13px;
   color: #96b5c8;
   margin: 8px 0;
@@ -273,6 +310,7 @@ body:has([data-jv-fx]) .jv-panel {
   cursor: pointer;
 }
 .jv-toggle input {
+  flex-shrink: 0;
   appearance: none;
   display: block;
   width: 34px;
@@ -305,13 +343,14 @@ body:has([data-jv-fx]) .jv-panel {
 }
 .jv-slide {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 7px;
 }
 .jv-slide output {
   color: #61e6fa;
 }
 .jv-slide input {
+  min-width: 0;
   grid-column: 1/-1;
   width: 100%;
   margin: 0;
@@ -329,15 +368,12 @@ body:has([data-jv-fx]) .jv-panel {
 @media (max-height: 420px) {
   .jv-panel {
     top: 8px;
-    max-height: calc(100dvh - 16px);
+    max-height: min(var(--jv-max-height, calc(100dvh - 16px)), var(--jv-fit-height, 100dvh));
   }
 }
 @media (max-width: 600px) {
   .jv-settings {
     padding: 14px;
-  }
-  .jv-settings header {
-    flex-wrap: wrap;
   }
 }
 [data-jv-back],
@@ -353,7 +389,7 @@ body:has([data-jv-fx]) .jv-panel {
   z-index: 1;
 }
 .jv-instruments {
-  width: min(245px, calc(100vw - 24px));
+  width: min(245px, var(--jv-max-width, calc(100vw - 24px)));
 }
 .jv-instruments b {
   color: #ffb467;
@@ -366,6 +402,9 @@ body:has([data-jv-fx]) .jv-panel {
 }
 .jv-notice {
   width: min(420px, calc(100vw - 26px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 22px;
   border: 1px solid #437998;
   margin: auto;
@@ -388,10 +427,11 @@ body:has([data-jv-fx]) .jv-panel {
 }
 .jv-notice p {
   color: #c1ddec;
-  font: 14px/1.6 system-ui;
+  font: 14px/1.6 var(--jv-ui);
   margin: 10px 0;
 }
 .jv-notice footer {
+  flex-wrap: wrap;
   display: flex;
   justify-content: flex-end;
   gap: 10px;
@@ -411,7 +451,7 @@ body:has([data-jv-fx]) .jv-panel {
   color: #abddfa;
   margin: 10px 0;
   padding: 8px;
-  font: 12px/1.6 monospace;
+  font: 13px/1.6 var(--jv-mono);
 }
 .jv-settings summary {
   cursor: pointer;
@@ -426,10 +466,18 @@ body:has([data-jv-fx]) .jv-panel {
 .jv-panel[data-ghost]:not(:hover):not(:focus-within) {
   opacity: 0.33;
 }
-.jv-settings .jv-line {
-  flex-wrap: wrap;
+.jv-settings :is(.jv-grid > *, .jv-line > *, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+.jv-settings button,
+.jv-notice button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .jv-settings .jv-slide output {
+  font-family: var(--jv-mono);
   min-width: 4em;
   text-align: right;
 }
@@ -467,14 +515,14 @@ body:has([data-jv-fx]) .jv-panel {
 }
 .jv-panel .jv-grip {
   color: #b9edff;
-  font-size: 11px;
-  letter-spacing: 0.12em;
+  font-size: 12px;
+  letter-spacing: 0.08em;
 }
 .jv-panel[data-live] .jv-grip svg {
   color: #ffbb70;
 }
 .jv-panel .jv-body time {
-  font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  font-family: var(--jv-mono);
   font-variant-numeric: tabular-nums;
   color: #ecf9ff;
 }
@@ -490,7 +538,7 @@ body:has([data-jv-fx]) .jv-panel {
   gap: 6px;
   border-left: 1px solid #ffb565;
   color: #f1cf9d;
-  font-size: 11px;
+  font-size: 12px;
   padding-left: 8px;
   margin-top: 8px;
 }
@@ -513,20 +561,20 @@ body:has([data-jv-fx]) .jv-panel {
 }
 .jv-journal li {
   display: grid;
-  grid-template-columns: 60px 25px 1fr;
+  grid-template-columns: 8.5ch 2.3em minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   line-height: 26px;
   color: #c9e0e9;
-  font-size: 11px;
+  font-size: 12px;
   border-bottom: 1px solid #5886a01c;
 }
 .jv-journal .jv-body time {
-  font-size: 10px;
+  font-size: 11px;
   color: #82a9bc;
 }
 .jv-journal li b {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.07em;
   color: #82deef;
@@ -568,7 +616,7 @@ body:has([data-jv-fx]) .jv-panel {
     clip-path: circle(72%);
   }
 }
-@media (prefers-reduced-motion: no-preference) {
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   [data-jv-panels][data-motion] .jv-panel {
     transition: opacity var(--jv-panel-ms) ease-out;
   }
@@ -603,4 +651,132 @@ body:has([data-jv-fx]) .jv-panel {
 }
 .jv-settings small {
   letter-spacing: 0.12em;
+}
+
+/* Key labels stay legible under text zoom. Recording must be recognizable without animation. */
+.jv .jv-shortcut {
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 4px 7px;
+  min-height: 34px;
+  background: #0a253b;
+}
+.jv .jv-shortcut[aria-pressed='true'] {
+  border: 1px dashed #ffc184;
+  color: #ffcf95;
+  background: #36291c;
+}
+.jv .jv-keycap {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 1px 5px;
+  font: 12px/1.45 var(--jv-mono);
+  text-align: center;
+  background: #153b53;
+  color: #dbf7ff;
+  border: 1px solid #42748f;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+}
+.jv[data-jv-os='mac'] .jv-keycap {
+  font-family: var(--jv-ui);
+  font-size: 13px;
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .jv-panel,
+  .jv-notice,
+  .jv-options::backdrop {
+    opacity: 1 !important;
+    backdrop-filter: none !important;
+    background: #08192a !important;
+  }
+}
+@media (forced-colors: active) {
+  .jv,
+  .jv :is(.jv-tuning, .jv-risk, header, .jv-bar) {
+    color-scheme: light dark;
+    background: Canvas !important;
+    color: CanvasText;
+    border-color: CanvasText !important;
+    box-shadow: none !important;
+    scrollbar-color: auto;
+    scrollbar-width: auto;
+  }
+  .jv :is(button, select, textarea, .jv-keycap) {
+    border: 1px solid ButtonText !important;
+    background: ButtonFace !important;
+    color: ButtonText !important;
+  }
+  .jv :is(button, input):disabled {
+    color: GrayText !important;
+    opacity: 1;
+  }
+  .jv :is(button, input, select, textarea, summary, h3[tabindex], .jv-grip):focus-visible,
+  .jv .jv-shortcut[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+  }
+  .jv-toggle input {
+    appearance: auto;
+    width: 20px;
+    height: 20px;
+  }
+  .jv-toggle input::after,
+  .jv-panel::before,
+  .jv-panel::after,
+  .jv-panel canvas {
+    display: none;
+  }
+  .jv-meter {
+    border: 1px solid CanvasText;
+    mask-image: none;
+  }
+  .jv-panel .jv-meter div {
+    background: Highlight;
+  }
+}
+
+/* The settings column can be narrow even in a full-screen window. */
+.jv-keys {
+  container-type: inline-size;
+  border-block: 1px solid #285470;
+  margin: 12px 0;
+}
+.jv-key-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+}
+.jv-key-row + .jv-key-row {
+  border-top: 1px solid #234359;
+}
+.jv-key-row > * {
+  min-width: 0;
+}
+.jv-key-row > button:not(.jv-shortcut) {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.jv-key-row small[role='status'] {
+  grid-column: 1 / -1;
+  color: #ffbf85;
+  letter-spacing: normal;
+  font: 12px/1.55 var(--jv-ui);
+}
+.jv .jv-shortcut[aria-pressed='true'] .jv-keycap {
+  background: transparent;
+  border-color: transparent;
+  color: inherit;
+}
+@container (max-width: 398px) {
+  .jv-key-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 274px) {
+  .jv-key-row > span,
+  .jv-key-row .jv-shortcut {
+    grid-column: 1 / -1;
+  }
 }

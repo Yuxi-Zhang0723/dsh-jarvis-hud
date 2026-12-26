@@ -26,34 +26,101 @@ export interface SpeechWindow {
   webkitSpeechRecognition?: RecognitionConstructor
 }
 
-/** Refuse local mode unless both the language pack and the enforcement flag are verifiable. */
+export type LocalSupport =
+  | 'available'
+  | 'downloadable'
+  | 'downloading'
+  | 'unavailable'
+  | 'unsupported'
+  | 'blocked'
+  | 'unknown'
+
+type Route = { recognizer: Recognition; local: boolean }
+interface Probe {
+  status: LocalSupport
+  route?: Route
+}
+
+/**
+ * Resolve capability without asking for microphone permission or installing a
+ * language pack. A policy failure here is not a denied microphone permission.
+ */
+export async function probeRecognition(
+  host: SpeechWindow,
+  language: string,
+  wake = false,
+  allowCloud = false,
+): Promise<Probe> {
+  try {
+    const Constructor = host.SpeechRecognition ?? host.webkitSpeechRecognition
+    if (!Constructor) return { status: 'unsupported' }
+    const recognizer = new Constructor()
+    recognizer.lang = language
+    recognizer.continuous = wake
+    recognizer.interimResults = false
+    let status: LocalSupport = 'unsupported'
+    // Setting an unknown property would create a meaningless expando.
+    if (typeof recognizer.processLocally === 'boolean' && Constructor.available) {
+      const result = await Constructor.available({ langs: [language], processLocally: true })
+      if (result === 'available') {
+        recognizer.processLocally = true
+        if (recognizer.processLocally === true)
+          return { status: 'available', route: { recognizer, local: true } }
+        return { status: 'unknown' }
+      }
+      if (result !== 'downloadable' && result !== 'downloading' && result !== 'unavailable')
+        return { status: 'unknown' }
+      status = result
+    }
+    // A browser-managed one-shot route can send audio to a provider. Never
+    // make it available to the local diagnostic, wake or interruption routes.
+    return !wake && allowCloud === true ? { status, route: { recognizer, local: false } } : { status }
+  } catch (error) {
+    const name = error && typeof error === 'object' && 'name' in error ? error.name : ''
+    return { status: name === 'NotAllowedError' || name === 'SecurityError' ? 'blocked' : 'unknown' }
+  }
+}
+
 export async function prepareRecognition(
   host: SpeechWindow,
   language: string,
   wake: boolean,
   allowCloud: boolean,
-): Promise<{ recognizer: Recognition; local: boolean } | undefined> {
-  const Constructor = host.SpeechRecognition ?? host.webkitSpeechRecognition
-  if (!Constructor) return
-  const recognizer = new Constructor()
-  recognizer.lang = language
-  recognizer.continuous = wake
-  recognizer.interimResults = false
+): Promise<Route | undefined> {
+  return (await probeRecognition(host, language, wake, allowCloud)).route
+}
 
-  // Setting an unknown property on an older implementation creates a meaningless expando.
-  if (typeof recognizer.processLocally === 'boolean' && Constructor.available) {
-    // Capability probe only. Never install a pack or send audio here.
-    const status = await Constructor.available({ langs: [language], processLocally: true })
-    if (status === 'available') {
-      recognizer.processLocally = true
-      if (recognizer.processLocally === true) return { recognizer, local: true }
-      return
-    }
+export function localDiagnostic(status: LocalSupport, web = false): string {
+  const fallback = web ? '可用键盘输入' : '可用 DSH 原生输入'
+  const messages: Record<LocalSupport, string> = {
+    available: '本地识别可用，尚未开启麦克风',
+    downloadable: '语言包尚未就绪，请手动准备后重试',
+    downloading: '语言包正在准备，完成后请重新检查',
+    unavailable: `当前语言不支持离线识别，${fallback}`,
+    unsupported: `当前环境不支持可验证的离线识别，${fallback}`,
+    blocked: `本地识别被宿主策略限制，${fallback}`,
+    unknown: '无法确认本地识别能力，请手动重试',
   }
-  // A browser-managed route can send audio to a provider. This requires an
-  // explicit current consent and is NEVER permitted for wake detection.
-  if (wake || allowCloud !== true) return
-  return { recognizer, local: false }
+  return messages[status]
+}
+
+export function recognitionError(code: string): string {
+  switch (code) {
+    case 'audio-capture':
+      return '采音中断，请检查默认输入设备后重试'
+    case 'no-speech':
+      return '没有听到语音，请检查麦克风后重试'
+    case 'language-not-supported':
+      return '当前语言不可用，请重新检查语言包'
+    case 'service-not-allowed':
+      return '识别服务被宿主限制，请改用键盘输入'
+    case 'network':
+      return '识别服务连接失败，已停止，请手动重试'
+    case 'aborted':
+      return '识别已中断，请手动重试'
+    default:
+      return '识别服务不可用，请手动重试'
+  }
 }
 
 /**
@@ -103,32 +170,7 @@ export function skinCommand(text: string): Partial<Settings> | undefined {
   return { [key]: on }
 }
 
-type VoiceInfo = Pick<SpeechSynthesisVoice, 'lang' | 'name' | 'localService'>
-
-/** No implicit default voice. Prefer a local voice, then locale, then common male names. */
-export function chooseVoice<T extends VoiceInfo>(
-  voices: readonly T[],
-  language: string,
-  allowCloud: boolean,
-): T | undefined {
-  const locale = language.toLowerCase()
-  let best: T | undefined
-  let top = -1
-  for (const voice of voices) {
-    const tag = voice.lang.replace(/_/g, '-').toLowerCase()
-    if (tag.split('-')[0] !== locale.split('-')[0]) continue
-    if (voice.localService !== true && !(allowCloud === true && voice.localService === false)) continue
-    const score =
-      (voice.localService ? 8 : 0) +
-      (tag === locale ? 4 : 0) +
-      (/\b(daniel|george|oliver|ryan|arthur|male|kangkang|yunxi)\b|康康|云希/i.test(voice.name) ? 1 : 0)
-    if (score > top) {
-      best = voice
-      top = score
-    }
-  }
-  return best
-}
+export { chooseVoice } from './voices'
 
 // Completed and streaming replies share exactly the same punctuation rules.
 export function* phrases(text: string): Generator<string> {

@@ -2,9 +2,9 @@
 
 同一套全息仪表，两种独立安装包。深海军蓝底色、冷青线框、暖橙刻度、Three.js 反应堆、流动电路和短提示音全部本地生成。A 用于 DeepSeek Harness 桌面端与 WebUI，B 可在普通网页叠加显示。建议每个页面只运行其中一版。
 
-| 1.3.0 · MIT | A · Cordis 原生插件 | B · Chromium 扩展 |
+| 1.4.0 · MIT | A · Cordis 原生插件 | B · Chromium 扩展 |
 | --- | --- | --- |
-| 安装包 | [dsh-jarvis-hud-1.3.0.tgz](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/download/v1.3.0/dsh-jarvis-hud-1.3.0.tgz) | [jarvis-hud-browser-1.3.0.zip](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/download/v1.3.0/jarvis-hud-browser-1.3.0.zip) |
+| 安装包 | [dsh-jarvis-hud-1.4.0.tgz](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/download/v1.4.0/dsh-jarvis-hud-1.4.0.tgz) | [jarvis-hud-browser-1.4.0.zip](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/download/v1.4.0/jarvis-hud-browser-1.4.0.zip) |
 | 界面 | 覆盖宿主主题，保留原生聊天、文件和工具审批 | 工具栏按页启动，透明画布和独立设置，不覆盖网站主题 |
 | 消息 | 当前主会话的 Cordis 事件 | 另行授权后跟踪网页新消息，依赖角色和正文标签 |
 | 文字输入 | 核对后提交，可另行授权自动发送 | 核对后仅填入空输入框。发送现有草稿另行确认 |
@@ -12,18 +12,28 @@
 
 **开源 ≠ 收集隐私。** 公开的是代码和构建产物。插件默认不打开麦克风、不上传音频或文本、不读个人文件、不连接外部服务。普通使用无需账号、语音模型或 API 密钥。DSH 和所在网页的账号、连接与模型由各自服务管理。
 
-[安全自检清单](docs/privacy-checklist.md) · [发布包](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/tag/v1.3.0) · [排错](docs/06-troubleshooting.md) · [架构](docs/01-architecture.md)
+[安全自检清单](docs/privacy-checklist.md) · [发布包](https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/tag/v1.4.0) · [排错](docs/06-troubleshooting.md) · [架构](docs/01-architecture.md)
 
-## 1.3 快速体验
+## 1.4 快速体验
 
 1. 选 **电影模式**。细线刻度和反向转动的线圈在待机时缓慢脉动，生成回复时才强调扫描焦点和逐行余辉。已有用户可重选预设来应用新版参数。
-2. 想听简短应答时，在 **语音交互 → 本次启用 → 本地简短应答** 确认后选本地声音。先试听，再按 **Alt + Shift + W**，说「贾维斯」。等「我在。」播完，再说「报告系统状态」。需要设备支持本地识别，平时不监听。
+2. 想听简短应答时，在 **语音交互 → 本次启用 → 本地简短应答** 确认后选本地声音。先试听，再按 Windows 的 **Ctrl + Alt + U** 或 Mac 的 **⌃⌘U**，说「贾维斯」。等「我在。」播完，再说「报告系统状态」。需要设备支持本地识别，平时不监听。
 3. 可选 **状态日志面板**。确认接收到唤醒、指令、扫描或播报事件，再切换到英文试试 “Jarvis, start scan.”。面板只显示事件类型与时间，不记录说过的话。
 4. 想跟读新回复时另开 **自动朗读新回复 → 边生成边朗读**。B 还需授权适配当前页面。只想看全息界面时，语音和页面适配可以一直关闭。
 
 [中英文音色、音效和三种预设](docs/tuning.md) · [用自己的 Piper / Coqui 模型生成应答包](docs/voice-pack.md)
 
 ## A · DSH 安装与升级
+
+### Windows 和 macOS 共用一行终端命令
+
+```sh
+dsh plugin --profile desktop add "https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest/download/dsh-jarvis-hud.tgz"
+```
+
+首次使用请打开一次 Desktop，在应用菜单 **管理 dsh 命令…** 安装或修复命令。完全退出 Desktop（Windows 从应用菜单或托盘退出，Mac 按 ⌘Q），在新开的 PowerShell 或 macOS 终端执行上面一行，再重新打开 Desktop。若提示启用，请在插件页确认。[官方 Desktop 说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.zh.md#bundled-command-runtime)要求使用应用内置 CLI 管理保留的 desktop profile。独立 npm CLI 不具备此权限。
+
+这个地址始终指向标为 Latest 的正式发行版。每次主动安装都可复用它，已装同名包时请按下方升级说明操作。WebUI 用户应在自己的 WebUI 插件页安装。
 
 ### 在 DSH 聊天框发送一行
 
@@ -45,19 +55,19 @@ https://github.com/Yuxi-Zhang0723/dsh-jarvis-hud/releases/latest/download/dsh-ja
 
 - 若需固定版本，使用顶部表格中带版本号的安装包地址。插件安装框只接受地址，请勿附加说明文字。
 - 安装会由运行 DSH 的主机访问 GitHub 及其下载服务，暴露正常请求元数据。插件没有自动更新器。无法访问 GitHub 时，可把已下载的同名文件带到主机，直接粘贴其绝对路径。
-- 从 1.0、1.1 或 1.2 升级可在“添加插件”填入新地址。若旧版本冲突或缓存未更新，先卸载旧版本，再装新版。旧版外观偏好可沿用，语音权限重新确认。
+- 从 1.0–1.3 升级可在“添加插件”填入新地址。若旧版本冲突或缓存未更新，先卸载旧版本，再装新版。旧版外观偏好可沿用，语音权限重新确认。
 - 远程 WebUI 需要管理该 DSH 主机的权限。下载和安装发生在主机端，本地麦克风、音色和布局属于打开 WebUI 的浏览器端。
 
 ### 方式二　本地文件夹
 
-1. 在发行页下载 **Source code (zip)** 并在 DSH 所在机器解压，或检出 v1.3.0 标签。也可解开安装包并使用其中的 `package` 文件夹。
+1. 在发行页下载 **Source code (zip)** 并在 DSH 所在机器解压，或检出 v1.4.0 标签。也可解开安装包并使用其中的 `package` 文件夹。
 2. 找到同一层包含 `package.json`、`cordis.patch.yml`、`lib/client.js` 和 `lib/index.js` 的目录。源码已经带有编译结果，无需 npm install。
 3. 在同一安装框输入该目录的绝对路径，点击安装并启用。采用目录链接安装后请保留原目录。离线场景下建议提前下载并核对发布页的 SHA-256。宿主或包管理器若缺少自身依赖，仍可能要求连网。
 
 需要 CLI 的 WebUI 用户可在本地 tgz 所在目录执行以下命令。先确认使用正确的受管 profile。
 
 ```bash
-dsh plugin --profile web add --ignore-scripts "file:$PWD/dsh-jarvis-hud-1.3.0.tgz"
+dsh plugin --profile web add --ignore-scripts "file:$PWD/dsh-jarvis-hud-1.4.0.tgz"
 dsh web --host 127.0.0.1 --no-open
 ```
 
@@ -69,7 +79,7 @@ WebGL2 不可用或三维上下文丢失时，自动改用二维仪表。麦克�
 
 ## B · Chrome / Edge 安装与使用
 
-1. 从上表下载 **jarvis-hud-browser-1.3.0.zip**，解压到固定目录。不要选 GitHub 自动生成的源码 ZIP。
+1. 从上表下载 **jarvis-hud-browser-1.4.0.zip**，解压到固定目录。不要选 GitHub 自动生成的源码 ZIP。
 2. 打开 `chrome://extensions` 或 `edge://extensions`，开启开发者模式，点 **加载已解压的扩展程序**，选中直接包含 `manifest.json` 的文件夹。推荐 Chromium 120 以上版本。系统语音支持依浏览器而异。
 3. 在可信的普通 HTTP(S) 页面点扩展图标。设置在悬浮面板右上角。窄屏先点圆形按钮展开。默认可以看 HUD、拖动和切换预设。再次点击图标移除。若控制台已经隐藏或空间不足，点击图标会打开设置，此时可选“移除本页叠加”。浏览器内置页、扩展商店等受限页面不可注入。
 4. 需要实时联动时，在已有的聊天页面打开 **允许当前页面适配**。需要朗读时，再开启 **本次启用 → 自动朗读新回复 → 边生成边朗读** 并逐项确认。点“完成”，通过页面上的发送按钮或回车提交下一条测试消息。仅授权页面适配不会提取回复正文。切换地址后重新授权，包含首页跳到新会话的情况。完整刷新后需再次点图标。
@@ -79,12 +89,25 @@ WebGL2 不可用或三维上下文丢失时，自动改用二维仪表。麦克�
 
 ## 控制台与仪表
 
+### Windows 与 MacBook 快捷键
+
+| 功能 | Windows | macOS |
+| --- | --- | --- |
+| 切换 HUD 背景 | Ctrl + Alt + H | ⌃⌘H |
+| 单次听写 / 停止 | Ctrl + Alt + J | ⌃⌘J |
+| 开始 / 停止前台唤醒 | Ctrl + Alt + U | ⌃⌘U |
+| 静音 / 恢复朗读 | Ctrl + Alt + M | ⌃⌘M |
+| 打开设置 | Ctrl + Alt + L | ⌃⌘L |
+
+Mac 的 ⌃ 是 Control，⌘ 是 Command。Windows 请使用左 Alt。A 和 B 仅在当前窗口前台、皮肤启用且焦点位于非编辑区时响应。中文输入法组词、输入框、终端、代码编辑器、弹窗和菜单优先。听写与唤醒需要先在「语音交互」开启本次语音。切到其他应用会停止采音。打开设置也会停止当前语音。
+
+- **设置 → 快捷键** 可跟随系统或手选方案。点键位，再按两个修饰键和字母或数字。Esc 取消，Tab 离开。支持逐项清除、还原和恢复整组。采用物理主键区键位。悬停在按钮上可见生效的组合键。
+- 自动模式只使用客户端提供的平台类别，远程 DSH 服务器的系统无关。未知平台使用通用旧版方案，按列表顺序分别为 Alt + Shift 加 H、J、W、M、L。1.3 预设自动迁移，自定义值优先。自定义键覆盖系统默认键时，另一项留空。备份中两项自定义键重复时，冲突的两项退回默认。旧单修饰键、常见保留组合及 DSH 快捷键服务报告已占用的键暂停生效。操作系统、浏览器或第三方工具仍可能先截获，请重新绑定。
+- **移动面板** 可用鼠标或触控板拖动，也可聚焦标题后用方向键每次移动 8 像素，Shift 加速至 32 像素。Home 或双击标题复位。MacBook 没有独立 Home 键时可用 Fn + ←。面板避开原生窗口顶栏和可见输入控件。小窗口、Retina 和 Windows 分数缩放按可见区域重新布局。
+- **显示偏好** 跟随系统字体、减少动态效果、降低透明度和强制颜色等浏览器支持的偏好。强制颜色开启时暂停装饰画布，保留可操作的面板。详见[双平台验证与实机验收](docs/desktop-verification.md)。
+
 | 操作 | 效果 |
 | --- | --- |
-| Alt + Shift + H | 切换全息背景，不影响聊天 |
-| Alt + Shift + J | 启用语音后按次听写，再按停止。编辑区与弹窗不抢快捷键 |
-| Alt + Shift + W | 开始或结束本次前台唤醒，须先启用语音 |
-| Alt + Shift + M | 切换朗读静音，提示音单独控制。以上四项均可在设置中重设 |
 | 状态日志面板 | 可选第三块浮窗，可折叠、清空。内存中最多 32 条事件，关闭日志、切换会话或卸载时清除 |
 | 状态面板 | 本机时钟、当前会话活动状态、模拟扫描、语音控制 |
 | 独立仪表面板 | 可选的第二块浮窗，显示模拟线圈、模拟信号，带手动扫描按钮 |
@@ -98,6 +121,10 @@ WebGL2 不可用或三维上下文丢失时，自动改用二维仪表。麦克�
 背景不接收鼠标点击。面板按窗口尺寸、可见输入框和按钮的边界避让，原生菜单、对话框及空间不足时暂时隐藏。布局只用控件矩形，不分析用户正文。窄屏默认折叠控制台。展开后可调整发光、网格、扫描、粒子、转速、透明度与交互速度。系统减少动态效果设置也可能抑制动画。
 
 ## 本地语音
+
+Windows 在「设置 → 隐私和安全性 → 麦克风」检查桌面应用权限。macOS 在「系统设置 → 隐私与安全性 → 麦克风」允许使用中的应用。WebUI 和 B 版还需要站点许可。运行「检查本地识别」只探测当前语言的离线能力，不安装语言包、不打开麦克风。更换耳机、切换输入设备或系统报告媒体设备变化时，采音停止，需手动重启。
+
+系统音色随平台和已安装语言包变化。安装后可点「刷新音色」。自动优选始终限本地。云端播报需要单独确认并手动选中远程音色。音色丢失或来源改变时切回自动再重选，不静默替换为云端。
 
 1. **选择路径。** A 版宿主原生输入请用“前往 DSH 原生语音”，在受信任的本机 DSH 上明确选择本地提供方，例如已安装的 SenseVoice。宿主的自动模式可能联网，插件只能打开入口，不能替宿主设定数据策略。
 2. **启用插件语音。** 点击“本次启用”，选择中文或英式英语。仅开启功能不会请求麦克风。离线识别要求运行环境支持本地 Web Speech，且对应语言包可用。准备语言包需要单独确认，可能联网。本地不支持时不会静默切换云端。
@@ -159,7 +186,7 @@ npm run build:web
 
 可选的应答包生成工具需要 Python 和你另行准备的模型。可先运行 `python3 -I -B tests/voice_pack_test.py`，使用模拟引擎验证打包过程。
 
-已安装 Chromium 时可配置 CHROMIUM_PATH 后运行 `npm run test:privacy` 与 `npm run test:visual`。B 的安装包在 `dist/`，可用 `npm run test:web` 配合支持扩展的 Chrome for Testing 测试。仅有 Chromium Headless Shell 时用 `FIXTURE_ONLY=1 npm run test:web` 检查模拟网页，不覆盖浏览器工具栏。另有 `npm run smoke` 使用空白测试 profile，需要本机 DSH CLI、pnpm 和 Chromium。参阅[安全自检清单](docs/privacy-checklist.md)、[源码边界](docs/02-source.md)、[发布流程](docs/04-github.md)和[扩展建议](docs/05-roadmap.md)。
+交互和缩放测试分别为 `npm run test:desktop`、`npm run test:layout`。已安装 Chromium 时可配置 CHROMIUM_PATH 后运行 `npm run test:privacy` 与 `npm run test:visual`。B 的安装包在 `dist/`，可用 `npm run test:web` 配合支持扩展的 Chrome for Testing 测试。仅有 Chromium Headless Shell 时用 `FIXTURE_ONLY=1 npm run test:web` 检查模拟网页，不覆盖浏览器工具栏。另有 `npm run smoke` 使用空白测试 profile，需要本机 DSH CLI、pnpm 和 Chromium。参阅[安全自检清单](docs/privacy-checklist.md)、[源码边界](docs/02-source.md)、[发布流程](docs/04-github.md)和[扩展建议](docs/05-roadmap.md)。
 
 WebUI 兼容性验证覆盖 DSH 0.3.0-rc.5 与 0.4.0-alpha.2。两版的 shell.overlay 未预置 shell.background，本插件用 Cordis 子插槽注册后挂载，已有兼容槽则直接复用。桌面 Electron、物理麦克风、真实音色、云服务及不同设备持续帧率需实机确认。手动禁用、拒绝麦克风、WebGL 故障和卸载的复核方式见自检清单。
 

@@ -53,7 +53,11 @@ class Control {
 }
 
 function setup(t: TestContext) {
-  const doc = Object.assign(new Control(), { hasFocus: () => true, elementFromPoint: () => hit })
+  const doc = Object.assign(new Control(), {
+    documentElement: { clientWidth: 1400, clientHeight: 900 },
+    hasFocus: () => true,
+    elementFromPoint: () => hit,
+  })
   const body = new Control()
   const scroll = new Control()
   const card = new Control()
@@ -67,6 +71,7 @@ function setup(t: TestContext) {
   let hit = send
   const globals: Record<string, unknown> = {
     document: doc,
+    window: { visualViewport: null },
     innerWidth: 1400,
     innerHeight: 900,
     getComputedStyle: (node: Control) => ({

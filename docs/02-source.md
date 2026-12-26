@@ -5,6 +5,8 @@
 | web、src/web | B 独立清单、工具栏入口、网页选择器、受控适配与透明叠加层 |
 | src/platform.ts、src/dsh.ts、src/hostActions.ts | 共用接口与 A 版宿主绑定、语音页面操作 |
 | src/index.ts、src/client.tsx | Host 发现、Client 插槽注册、主题和会话生命周期 |
+| src/keyboard.ts、src/ShortcutEditor.tsx | 客户端按键方案、快捷键录制与冲突检查 |
+| src/voice/voices.ts | 本机音色过滤、地区匹配和去重 |
 | src/runtime.ts、src/settings.ts、src/session.ts | 状态、快捷键、偏好白名单、主会话订阅与文本队列 |
 | src/theme.ts、src/skin.css、src/controls.css、src/css.d.ts | 原生变量和皮肤的限定样式 |
 | src/hud/Background.tsx、plate.ts、reactor.ts、animation.ts、optics.ts、instrument.ts | 帧调度、矢量绘制、三维几何、资源回收 |

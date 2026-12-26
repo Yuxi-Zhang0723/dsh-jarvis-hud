@@ -1,3 +1,4 @@
+import type { HostKeys } from './keyboard'
 import { dshEntrance } from './entrance'
 import { createSession, type SessionContext } from './session'
 import { themeLayer, type Theme } from './theme'
@@ -7,6 +8,7 @@ import { createRuntime } from './runtime'
 
 export interface Services extends SessionContext {
   theme: Theme
+  get(key: 'shortcuts'): HostKeys | undefined
   get(key: 'pluginNavigation'): { openBundle(name: string): void } | undefined
   get(key: 'settingsNavigation'): { open(options: { section: string }): void } | undefined
   get(key: 'conversation'): { blocks: { storeFor(id: string): { getSnapshot(): unknown } } } | undefined
@@ -15,6 +17,7 @@ export interface Services extends SessionContext {
 export function dshRuntime(ctx: Services) {
   const runtime = createRuntime({
     web: false,
+    shortcuts: () => ctx.get('shortcuts'),
     scope: document,
     layer: themeLayer(ctx.theme),
     storage: {

@@ -1,3 +1,4 @@
+import type { HostKeys } from './keyboard'
 import type { createSession } from './session'
 import type { VoiceAction, VoiceOptions } from './voice'
 import type { Preferences } from './placement'
@@ -6,6 +7,7 @@ import type { Settings } from './settings'
 export type Hooks = Parameters<typeof createSession>[1]
 export interface Platform {
   web: boolean
+  shortcuts?(): HostKeys | undefined
   scope: Document | ShadowRoot
   storage: Preferences
   layer: { update(s: Settings): void; dispose(): void }

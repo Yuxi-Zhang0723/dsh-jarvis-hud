@@ -2,18 +2,25 @@
 import { execFileSync } from 'node:child_process'
 import { deepStrictEqual, ok } from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { npmCLI } from './desktop-tools.mjs'
+const cwd = fileURLToPath(new URL('../', import.meta.url))
+const manifest = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
 const [artifact] = JSON.parse(
-  execFileSync(
-    process.execPath,
-    [process.env.npm_execpath, 'pack', '--dry-run', '--ignore-scripts', '--json'],
-    { encoding: 'utf8' },
-  ),
+  execFileSync(process.execPath, [npmCLI(), 'pack', '--dry-run', '--ignore-scripts', '--json'], {
+    cwd,
+    windowsHide: true,
+    encoding: 'utf8',
+  }),
 )
-deepStrictEqual(artifact.files.map((f) => f.path).sort(), [...manifest.files, 'package.json'].sort())
+deepStrictEqual(
+  artifact.files.map((f) => f.path.replaceAll('\\', '/')).sort(),
+  [...manifest.files, 'package.json'].sort(),
+)
 ok(!manifest.dependencies && !manifest.optionalDependencies)
 ok(!manifest.scripts.prepare && !manifest.scripts.preinstall && !manifest.scripts.postinstall)
-const code = readFileSync('lib/client.js', 'utf8')
+const code = readFileSync(join(cwd, 'lib/client.js'), 'utf8')
 ok(!code.includes('window.__THREE__'))
 ok(code.includes('window.__ModuleLoader__.load('))
 ok(!/voice\.local\.json|apiKey|modelPath|\/workspace\/scratch\//.test(code))
